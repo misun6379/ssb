@@ -1,0 +1,433 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>물류팀 근태관리</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+  :root { --bg:#f5f6f8; --card:#fff; --line:#e3e6ea; --text:#1d2430; --sub:#6b7480; --main:#2f6fed; --red:#d9443a; --orange:#e08a1e; --green:#2e9b5f; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:-apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; background:var(--bg); color:var(--text); font-size:15px; }
+  .hidden { display:none !important; }
+  header { background:#1f2a3a; color:#fff; padding:12px 16px; display:flex; justify-content:space-between; align-items:center; position:sticky; top:0; z-index:5; }
+  header h1 { font-size:17px; margin:0; }
+  header small { color:#b8c2d0; font-size:12px; }
+  nav { display:flex; background:#fff; border-bottom:1px solid var(--line); position:sticky; top:48px; z-index:4; }
+  nav button { flex:1; padding:12px 0; border:0; background:none; font-size:15px; color:var(--sub); border-bottom:3px solid transparent; }
+  nav button.on { color:var(--main); border-color:var(--main); font-weight:700; }
+  main { max-width:900px; margin:0 auto; padding:14px; }
+  .bar { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:12px; }
+  input, select, textarea { font-size:15px; padding:8px; border:1px solid var(--line); border-radius:8px; background:#fff; font-family:inherit; }
+  button.btn { padding:9px 14px; border-radius:8px; border:1px solid var(--line); background:#fff; font-size:14px; }
+  button.pri { background:var(--main); color:#fff; border-color:var(--main); font-weight:700; }
+  .tiles { display:grid; grid-template-columns:repeat(5,1fr); gap:8px; margin-bottom:12px; }
+  .tile { background:var(--card); border-radius:10px; padding:10px; text-align:center; border:1px solid var(--line); }
+  .tile b { display:block; font-size:22px; }
+  .tile span { font-size:12px; color:var(--sub); }
+  .emp { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px 12px; margin-bottom:8px; }
+  .emp.dirty { border-color:var(--orange); }
+  .emp .top { display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; }
+  .emp .name { font-weight:700; }
+  .emp .name small { color:var(--sub); font-weight:400; margin-left:4px; }
+  .grid { display:grid; grid-template-columns:1.2fr 1fr 1fr 0.8fr; gap:6px; }
+  .grid label { font-size:11px; color:var(--sub); display:block; margin-bottom:2px; }
+  .grid input, .grid select { width:100%; padding:7px 6px; }
+  .note { width:100%; margin-top:6px; }
+  .tag { font-size:12px; padding:2px 8px; border-radius:10px; background:#eef1f5; color:var(--sub); }
+  .s-지각,.s-조퇴 { background:#fdf0dc; color:var(--orange); }
+  .s-결근 { background:#fde4e2; color:var(--red); }
+  .s-연차,.s-오전반차,.s-오후반차,.s-휴가 { background:#e3edfd; color:var(--main); }
+  .s-출근,.s-특근 { background:#e2f4ea; color:var(--green); }
+  table { width:100%; border-collapse:collapse; background:#fff; font-size:14px; }
+  th, td { border-bottom:1px solid var(--line); padding:8px 6px; text-align:center; white-space:nowrap; }
+  th { background:#f0f2f5; font-size:12px; color:var(--sub); position:sticky; top:0; }
+  td:first-child, th:first-child { text-align:left; }
+  tr.total td { font-weight:700; background:#f8f9fb; }
+  .scroll { overflow-x:auto; border:1px solid var(--line); border-radius:10px; }
+  .box { background:#fff; border:1px solid var(--line); border-radius:10px; padding:12px; margin-bottom:12px; }
+  .row { display:flex; justify-content:space-between; align-items:center; padding:8px 0; border-bottom:1px solid var(--line); }
+  .off { color:#aab; text-decoration:line-through; }
+  #login { max-width:340px; margin:80px auto; background:#fff; padding:24px; border-radius:12px; border:1px solid var(--line); }
+  #login input { width:100%; margin-bottom:10px; }
+  #login button { width:100%; }
+  #toast { position:fixed; left:50%; bottom:24px; transform:translateX(-50%); background:#1f2a3a; color:#fff; padding:10px 18px; border-radius:20px; font-size:14px; opacity:0; transition:.3s; pointer-events:none; }
+  #toast.show { opacity:1; }
+  .savebar { position:sticky; bottom:0; background:var(--bg); padding:10px 0; display:flex; gap:8px; }
+  .savebar button { flex:1; }
+  @media (max-width:560px) { .tiles { grid-template-columns:repeat(3,1fr); } .grid { grid-template-columns:1fr 1fr; } }
+</style>
+</head>
+<body>
+
+<!-- 로그인 -->
+<div id="login" class="hidden">
+  <h2 style="margin-top:0">물류팀 근태관리</h2>
+  <p id="cfgMsg" style="color:var(--red)"></p>
+  <input id="email" type="email" placeholder="이메일" autocomplete="username">
+  <input id="pw" type="password" placeholder="비밀번호" autocomplete="current-password">
+  <button class="btn pri" id="loginBtn">로그인</button>
+</div>
+
+<!-- 본 화면 -->
+<div id="app" class="hidden">
+  <header>
+    <div><h1>물류팀 근태관리</h1><small id="who"></small></div>
+    <button class="btn" id="logout" style="padding:6px 10px">로그아웃</button>
+  </header>
+  <nav>
+    <button data-tab="daily" class="on">일별 입력</button>
+    <button data-tab="monthly">월별 통계</button>
+    <button data-tab="staff">직원 관리</button>
+  </nav>
+  <main>
+    <!-- 일별 입력 -->
+    <section id="tab-daily">
+      <div class="bar">
+        <button class="btn" id="prevDay">◀</button>
+        <input type="date" id="date">
+        <button class="btn" id="nextDay">▶</button>
+        <button class="btn" id="todayBtn">오늘</button>
+      </div>
+      <div class="tiles" id="tiles"></div>
+      <div id="list"></div>
+      <div class="savebar">
+        <button class="btn" id="fillBtn">미입력 전원 정상출근</button>
+        <button class="btn pri" id="saveBtn">저장</button>
+      </div>
+    </section>
+
+    <!-- 월별 통계 -->
+    <section id="tab-monthly" class="hidden">
+      <div class="bar">
+        <input type="month" id="month">
+        <button class="btn" id="csvSum">요약 CSV</button>
+        <button class="btn" id="csvDetail">상세 CSV</button>
+      </div>
+      <div class="tiles" id="mtiles"></div>
+      <div class="scroll"><table id="mtable"></table></div>
+    </section>
+
+    <!-- 직원 관리 -->
+    <section id="tab-staff" class="hidden">
+      <div class="box">
+        <b>직원 추가</b>
+        <div class="bar" style="margin-top:8px">
+          <input id="newName" placeholder="이름" style="flex:1">
+          <input id="newPos" placeholder="직급(선택)" style="width:110px">
+          <button class="btn pri" id="addBtn">추가</button>
+        </div>
+        <details>
+          <summary style="color:var(--sub); font-size:14px">여러 명 한 번에 등록</summary>
+          <p style="font-size:13px; color:var(--sub)">한 줄에 한 명씩 <b>이름,직급</b> 형식으로 적어 주세요. 직급은 빼도 돼요.</p>
+          <textarea id="bulk" rows="6" style="width:100%" placeholder="홍길동,사원&#10;김철수,주임"></textarea>
+          <button class="btn pri" id="bulkBtn" style="margin-top:6px">한 번에 등록</button>
+        </details>
+      </div>
+      <div class="box" id="staffList"></div>
+    </section>
+  </main>
+</div>
+<div id="toast"></div>
+
+<script>
+/* ============================================================
+   ★ 처음 한 번만 수정하는 곳 ★
+   Supabase → Project Settings → API 에서 복사해 붙여넣으세요.
+   ============================================================ */
+const CONFIG = {
+  SUPABASE_URL: '여기에_Project_URL_붙여넣기',
+  SUPABASE_KEY: '여기에_anon_public_key_붙여넣기',
+  START: '08:30',      // 기준 출근시간 (이보다 늦으면 지각)
+  END: '17:30',        // 기준 퇴근시간 (이보다 늦으면 잔업, 이르면 조퇴)
+  LUNCH_HOURS: 1       // 특근 시 빼는 점심시간
+};
+/* ============================================================ */
+
+const STATUSES = ['출근','지각','조퇴','결근','연차','오전반차','오후반차','휴가','특근','휴무'];
+const WORKED = ['출근','지각','조퇴','특근','오전반차','오후반차'];
+const NO_TIME = ['결근','연차','휴가','휴무'];
+
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const hhmm = t => t ? String(t).slice(0,5) : '';
+const mins = t => { if (!t) return null; const [h,m] = String(t).slice(0,5).split(':').map(Number); return h*60+m; };
+const half = h => Math.max(0, Math.floor(h*2)/2);
+const ymd = d => { const x = new Date(d); x.setMinutes(x.getMinutes() - x.getTimezoneOffset()); return x.toISOString().slice(0,10); };
+function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); setTimeout(() => t.classList.remove('show'), 2200); }
+
+let sb, userEmail = '', employees = [], dayRows = {}, dirty = new Set(), monthData = [];
+
+/* ---------- 시작 / 로그인 ---------- */
+async function init() {
+  if (CONFIG.SUPABASE_URL.startsWith('여기에') || CONFIG.SUPABASE_KEY.startsWith('여기에')) {
+    $('#login').classList.remove('hidden');
+    $('#cfgMsg').textContent = 'index.html 안의 CONFIG에 Supabase URL과 key를 먼저 넣어 주세요.';
+    return;
+  }
+  sb = supabase.createClient(CONFIG.SUPABASE_URL, CONFIG.SUPABASE_KEY);
+  const { data: { session } } = await sb.auth.getSession();
+  if (session) onLogin(session); else $('#login').classList.remove('hidden');
+}
+
+$('#loginBtn').onclick = async () => {
+  if (!sb) return;
+  const { data, error } = await sb.auth.signInWithPassword({ email: $('#email').value.trim(), password: $('#pw').value });
+  if (error) return toast('로그인 실패: 이메일/비밀번호를 확인하세요');
+  onLogin(data.session);
+};
+$('#pw').addEventListener('keydown', e => { if (e.key === 'Enter') $('#loginBtn').click(); });
+$('#logout').onclick = async () => { await sb.auth.signOut(); location.reload(); };
+
+async function onLogin(session) {
+  userEmail = session.user.email;
+  $('#who').textContent = userEmail;
+  $('#login').classList.add('hidden');
+  $('#app').classList.remove('hidden');
+  $('#date').value = ymd(new Date());
+  $('#month').value = ymd(new Date()).slice(0,7);
+  await loadEmployees();
+  await loadDay();
+}
+
+/* ---------- 탭 ---------- */
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('nav button').forEach(x => x.classList.toggle('on', x === b));
+  ['daily','monthly','staff'].forEach(t => $('#tab-'+t).classList.toggle('hidden', t !== b.dataset.tab));
+  if (b.dataset.tab === 'monthly') loadMonth();
+  if (b.dataset.tab === 'staff') renderStaff();
+});
+
+/* ---------- 직원 ---------- */
+async function loadEmployees() {
+  const { data, error } = await sb.from('employees').select('*').order('name');
+  if (error) return toast('직원 불러오기 실패');
+  employees = data;
+}
+function renderStaff() {
+  const act = employees.filter(e => e.active).length;
+  $('#staffList').innerHTML = `<b>직원 명단</b> <span class="tag">재직 ${act}명</span>` +
+    employees.map(e => `<div class="row">
+      <span class="${e.active ? '' : 'off'}">${esc(e.name)} <small style="color:var(--sub)">${esc(e.position)}</small></span>
+      <button class="btn" data-toggle="${e.id}">${e.active ? '퇴사 처리' : '재직 복귀'}</button></div>`).join('') +
+    (employees.length ? '' : '<p style="color:var(--sub)">아직 등록된 직원이 없어요.</p>');
+}
+$('#staffList').onclick = async e => {
+  const id = e.target.dataset.toggle; if (!id) return;
+  const emp = employees.find(x => x.id == id);
+  await sb.from('employees').update({ active: !emp.active }).eq('id', id);
+  await loadEmployees(); renderStaff(); toast('변경했어요');
+};
+$('#addBtn').onclick = async () => {
+  const name = $('#newName').value.trim(); if (!name) return toast('이름을 입력하세요');
+  const { error } = await sb.from('employees').insert({ name, position: $('#newPos').value.trim() || null });
+  if (error) return toast('추가 실패');
+  $('#newName').value = ''; $('#newPos').value = '';
+  await loadEmployees(); renderStaff(); toast('추가했어요');
+};
+$('#bulkBtn').onclick = async () => {
+  const rows = $('#bulk').value.split('\n').map(l => l.trim()).filter(Boolean).map(l => {
+    const [name, position] = l.split(',').map(s => (s || '').trim());
+    return { name, position: position || null };
+  }).filter(r => r.name);
+  if (!rows.length) return toast('입력된 이름이 없어요');
+  const { error } = await sb.from('employees').insert(rows);
+  if (error) return toast('등록 실패');
+  $('#bulk').value = '';
+  await loadEmployees(); renderStaff(); toast(rows.length + '명 등록했어요');
+};
+
+/* ---------- 일별 입력 ---------- */
+async function loadDay() {
+  const { data, error } = await sb.from('attendance').select('*').eq('work_date', $('#date').value);
+  if (error) return toast('근태 불러오기 실패');
+  dayRows = {};
+  data.forEach(r => dayRows[r.employee_id] = { ...r, clock_in: hhmm(r.clock_in), clock_out: hhmm(r.clock_out) });
+  dirty.clear();
+  renderDay();
+}
+function dayEmployees() { return employees.filter(e => e.active || dayRows[e.id]); }
+
+function cardHTML(e) {
+  const r = dayRows[e.id] || {};
+  const st = r.status || '';
+  const dis = NO_TIME.includes(st) ? 'disabled' : '';
+  return `<div class="emp ${dirty.has(e.id) ? 'dirty' : ''}" data-id="${e.id}">
+    <div class="top"><span class="name">${esc(e.name)}<small>${esc(e.position)}</small></span>
+      <span class="tag s-${st}">${st || '미입력'}</span></div>
+    <div class="grid">
+      <div><label>구분</label><select data-f="status"><option value="">- 선택 -</option>
+        ${STATUSES.map(s => `<option ${s === st ? 'selected' : ''}>${s}</option>`).join('')}</select></div>
+      <div><label>출근</label><input type="time" data-f="clock_in" value="${r.clock_in || ''}" ${dis}></div>
+      <div><label>퇴근</label><input type="time" data-f="clock_out" value="${r.clock_out || ''}" ${dis}></div>
+      <div><label>잔업(h)</label><input type="number" step="0.5" min="0" data-f="overtime_hours" value="${r.overtime_hours ?? ''}" ${dis}></div>
+    </div>
+    <input class="note" data-f="note" placeholder="비고" value="${esc(r.note)}">
+  </div>`;
+}
+function renderDay() {
+  const list = dayEmployees();
+  $('#list').innerHTML = list.length ? list.map(cardHTML).join('')
+    : '<div class="box">먼저 <b>직원 관리</b> 탭에서 직원을 등록해 주세요.</div>';
+  renderTiles();
+}
+function renderTiles() {
+  const list = dayEmployees().filter(e => e.active);
+  const c = { 출근:0, 휴가:0, 결근:0, 지각조퇴:0, 미입력:0 };
+  list.forEach(e => {
+    const s = (dayRows[e.id] || {}).status;
+    if (!s) c.미입력++;
+    if (WORKED.includes(s)) c.출근++;
+    if (['연차','휴가','오전반차','오후반차'].includes(s)) c.휴가++;
+    if (s === '결근') c.결근++;
+    if (['지각','조퇴'].includes(s)) c.지각조퇴++;
+  });
+  $('#tiles').innerHTML = [
+    ['출근', c.출근 + '/' + list.length], ['연차·휴가', c.휴가], ['결근', c.결근], ['지각·조퇴', c.지각조퇴], ['미입력', c.미입력]
+  ].map(([k,v]) => `<div class="tile"><b>${v}</b><span>${k}</span></div>`).join('');
+}
+
+// 자동 판정: 지각 / 조퇴 / 잔업
+function autoRules(r, f) {
+  const S = mins(CONFIG.START), E = mins(CONFIG.END);
+  if (f === 'status' && NO_TIME.includes(r.status)) { r.clock_in = ''; r.clock_out = ''; r.overtime_hours = 0; }
+  if (f === 'clock_in' && r.clock_in) {
+    if (!r.status) r.status = '출근';
+    if (r.status === '출근' && mins(r.clock_in) > S) r.status = '지각';
+    else if (r.status === '지각' && mins(r.clock_in) <= S) r.status = '출근';
+  }
+  if ((f === 'clock_out' || f === 'clock_in') && r.clock_out) {
+    const o = mins(r.clock_out);
+    if (r.status === '특근' && r.clock_in) {
+      const h = (o - mins(r.clock_in)) / 60;
+      r.overtime_hours = half(h > 4 ? h - CONFIG.LUNCH_HOURS : h);
+    } else if (o > E) {
+      r.overtime_hours = half((o - E) / 60);
+    } else {
+      r.overtime_hours = 0;
+      if (f === 'clock_out' && r.status === '출근' && o < E) r.status = '조퇴';
+    }
+  }
+}
+
+$('#list').addEventListener('change', e => {
+  const card = e.target.closest('.emp'); const f = e.target.dataset.f;
+  if (!card || !f) return;
+  const id = Number(card.dataset.id);
+  const r = dayRows[id] = dayRows[id] || { employee_id: id };
+  r[f] = e.target.value;
+  autoRules(r, f);
+  dirty.add(id);
+  if (f !== 'note') {
+    const emp = employees.find(x => x.id === id);
+    card.outerHTML = cardHTML(emp);
+  } else card.classList.add('dirty');
+  renderTiles();
+});
+
+$('#fillBtn').onclick = () => {
+  let n = 0;
+  employees.filter(e => e.active).forEach(e => {
+    const r = dayRows[e.id];
+    if (!r || !r.status) {
+      dayRows[e.id] = { ...(r || {}), employee_id: e.id, status: '출근', clock_in: CONFIG.START, clock_out: CONFIG.END, overtime_hours: 0 };
+      dirty.add(e.id); n++;
+    }
+  });
+  renderDay();
+  toast(n ? `${n}명 채웠어요. 예외만 고치고 저장하세요` : '미입력 인원이 없어요');
+};
+
+$('#saveBtn').onclick = async () => {
+  if (!dirty.size) return toast('바뀐 내용이 없어요');
+  const date = $('#date').value, now = new Date().toISOString();
+  const ups = [], dels = [];
+  dirty.forEach(id => {
+    const r = dayRows[id];
+    if (!r.status) { dels.push(id); return; }
+    ups.push({ work_date: date, employee_id: id, status: r.status,
+      clock_in: r.clock_in || null, clock_out: r.clock_out || null,
+      overtime_hours: Number(r.overtime_hours) || 0, note: r.note || null,
+      updated_by: userEmail, updated_at: now });
+  });
+  if (ups.length) {
+    const { error } = await sb.from('attendance').upsert(ups, { onConflict: 'work_date,employee_id' });
+    if (error) return toast('저장 실패: ' + error.message);
+  }
+  if (dels.length) await sb.from('attendance').delete().eq('work_date', date).in('employee_id', dels);
+  toast(`저장했어요 (${ups.length + dels.length}명)`);
+  loadDay();
+};
+
+function moveDate(days) {
+  if (dirty.size && !confirm('저장하지 않은 내용이 있어요. 이동할까요?')) return;
+  const d = new Date($('#date').value); d.setDate(d.getDate() + days);
+  $('#date').value = ymd(d); loadDay();
+}
+$('#prevDay').onclick = () => moveDate(-1);
+$('#nextDay').onclick = () => moveDate(1);
+$('#todayBtn').onclick = () => { $('#date').value = ymd(new Date()); moveDate(0); };
+$('#date').onchange = () => moveDate(0);
+
+/* ---------- 월별 통계 ---------- */
+async function loadMonth() {
+  const m = $('#month').value; if (!m) return;
+  const [y, mo] = m.split('-').map(Number);
+  const last = new Date(y, mo, 0).getDate();
+  const { data, error } = await sb.from('attendance').select('*')
+    .gte('work_date', `${m}-01`).lte('work_date', `${m}-${String(last).padStart(2,'0')}`).order('work_date');
+  if (error) return toast('통계 불러오기 실패');
+  monthData = data;
+  renderMonth();
+}
+function summarize() {
+  const by = {};
+  employees.forEach(e => by[e.id] = { e, 근무:0, 지각:0, 조퇴:0, 결근:0, 연차:0, 휴가:0, 특근:0, 잔업:0 });
+  monthData.forEach(r => {
+    const s = by[r.employee_id]; if (!s) return;
+    if (WORKED.includes(r.status)) s.근무 += r.status.includes('반차') ? 0.5 : 1;
+    if (r.status === '지각') s.지각++;
+    if (r.status === '조퇴') s.조퇴++;
+    if (r.status === '결근') s.결근++;
+    if (r.status === '연차') s.연차 += 1;
+    if (r.status.includes('반차')) s.연차 += 0.5;
+    if (r.status === '휴가') s.휴가++;
+    if (r.status === '특근') s.특근++;
+    s.잔업 += Number(r.overtime_hours) || 0;
+  });
+  return Object.values(by).filter(s => s.e.active || monthData.some(r => r.employee_id === s.e.id));
+}
+const COLS = ['근무','지각','조퇴','결근','연차','휴가','특근','잔업'];
+function renderMonth() {
+  const rows = summarize();
+  const tot = {}; COLS.forEach(c => tot[c] = rows.reduce((a, s) => a + s[c], 0));
+  $('#mtiles').innerHTML = [['총 잔업(h)', tot.잔업], ['지각', tot.지각], ['결근', tot.결근], ['연차 사용', tot.연차], ['특근', tot.특근]]
+    .map(([k,v]) => `<div class="tile"><b>${v}</b><span>${k}</span></div>`).join('');
+  $('#mtable').innerHTML = `<tr><th>이름</th>${COLS.map(c => `<th>${c}${c === '잔업' ? '(h)' : c === '연차' ? '(일)' : ''}</th>`).join('')}</tr>` +
+    rows.map(s => `<tr><td>${esc(s.e.name)}</td>${COLS.map(c => `<td>${s[c] || ''}</td>`).join('')}</tr>`).join('') +
+    `<tr class="total"><td>합계</td>${COLS.map(c => `<td>${tot[c]}</td>`).join('')}</tr>`;
+}
+$('#month').onchange = loadMonth;
+
+function downloadCSV(name, rows) {
+  const csv = '\uFEFF' + rows.map(r => r.map(v => `"${String(v ?? '').replace(/"/g,'""')}"`).join(',')).join('\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+  a.download = name; a.click();
+}
+$('#csvSum').onclick = () => {
+  const rows = summarize();
+  downloadCSV(`근태요약_${$('#month').value}.csv`,
+    [['이름','직급',...COLS], ...rows.map(s => [s.e.name, s.e.position, ...COLS.map(c => s[c])])]);
+};
+$('#csvDetail').onclick = () => {
+  const name = id => (employees.find(e => e.id === id) || {}).name;
+  downloadCSV(`근태상세_${$('#month').value}.csv`,
+    [['날짜','이름','구분','출근','퇴근','잔업(h)','비고','수정자'],
+     ...monthData.map(r => [r.work_date, name(r.employee_id), r.status, hhmm(r.clock_in), hhmm(r.clock_out), r.overtime_hours, r.note, r.updated_by])]);
+};
+
+init();
+</script>
+</body>
+</html>
