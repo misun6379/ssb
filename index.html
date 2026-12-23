@@ -3,8 +3,9 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>물류팀 근태관리</title>
+<title>FP물류팀 근태관리</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <style>
   :root { --bg:#eef0f3; --card:#fff; --line:#dfe3e8; --text:#1d2430; --sub:#6b7480; --main:#2f6fed; --red:#c0392b; --blue:#2f6fed; --green:#2e9b5f; --orange:#e08a1e; }
   * { box-sizing:border-box; }
@@ -89,7 +90,7 @@
 <body>
 
 <div id="login" class="hidden">
-  <h2 style="margin-top:0">물류팀 근태관리</h2>
+  <h2 style="margin-top:0">FP물류팀 근태관리</h2>
   <p id="cfgMsg" style="color:var(--red)"></p>
   <input id="email" type="email" placeholder="이메일" autocomplete="username">
   <input id="pw" type="password" placeholder="비밀번호" autocomplete="current-password">
@@ -98,17 +99,17 @@
 
 <div id="app" class="hidden">
   <header>
-    <h1>물류팀 근태관리</h1>
+    <h1>FP물류팀 근태관리</h1>
     <div><small id="who"></small><button class="btn" id="logout" style="padding:5px 10px">로그아웃</button></div>
   </header>
   <nav>
-    <button data-tab="month" class="on">근태관리</button>
-    <button data-tab="daily">일별 입력</button>
+    <button data-tab="daily" class="on">일별 입력</button>
+    <button data-tab="month">근태관리</button>
     <button data-tab="staff">직원 관리</button>
   </nav>
   <main>
     <!-- 근태관리 (로그인 후 첫 화면) -->
-    <section id="tab-month">
+    <section id="tab-month" class="hidden">
       <div class="panel">
         <div class="bar">
           <button class="btn" id="mPrev">◀</button>
@@ -134,7 +135,7 @@
     </section>
 
     <!-- 일별 입력 -->
-    <section id="tab-daily" class="hidden">
+    <section id="tab-daily">
       <div class="panel">
         <div class="bar">
           <button class="btn" id="dPrev">◀</button>
@@ -142,6 +143,8 @@
           <button class="btn" id="dNext">▶</button>
           <button class="btn" id="todayBtn">오늘</button>
           <div class="right">
+            <button class="btn" id="upBtn">📂 원본 데이터 업로드</button>
+            <input type="file" id="upFile" accept=".xlsx,.xls,.csv" class="hidden">
             <button class="btn" id="fillBtn">미입력 전원 정상출근</button>
             <button class="btn pri" id="saveBtn">저장</button>
           </div>
@@ -189,6 +192,21 @@
       <button class="btn danger" id="fDel">기록 삭제</button>
       <button class="btn" id="fClose">닫기</button>
       <button class="btn pri" id="fSave">저장</button>
+    </div>
+  </div>
+</div>
+<!-- 원본 데이터 업로드 미리보기 -->
+<div class="modal hidden" id="upModal">
+  <div class="box" style="width:760px">
+    <b>원본 데이터 업로드 미리보기</b>
+    <p class="hint" id="upSummary"></p>
+    <div class="scroll" style="max-height:340px"><table id="upTable"></table></div>
+    <label style="display:flex; gap:6px; align-items:center; color:var(--text); font-size:13px; margin-top:10px">
+      <input type="checkbox" id="upAuto" checked style="width:auto"> 명단에 없는 직원은 자동으로 직원 등록
+    </label>
+    <div class="btns">
+      <button class="btn" id="upCancel">취소</button>
+      <button class="btn pri" id="upGo">등록하기</button>
     </div>
   </div>
 </div>
@@ -303,7 +321,7 @@ async function onLogin(session) {
   $('#date').value = ymd(new Date());
   fillSelects();
   await loadEmployees();
-  await loadMonth();
+  await loadDay();          // 로그인 후 첫 화면: 일별 입력
 }
 function fillSelects() {
   $('#fStatus').innerHTML = STATUSES.map(s => `<option>${s}</option>`).join('');
@@ -563,6 +581,148 @@ $('#dPrev').onclick = () => moveDate(-1);
 $('#dNext').onclick = () => moveDate(1);
 $('#todayBtn').onclick = () => { $('#date').value = ymd(new Date()); moveDate(0); };
 $('#date').onchange = () => moveDate(0);
+
+/* ---------- 원본 데이터 업로드 (엑셀/CSV) ---------- */
+const HEAD = [
+  ['emp_no', ['사번','사원번호','직원번호','개인번호']],
+  ['name',   ['성명','이름','사원명','직원명']],
+  ['date',   ['일자','날짜','근무일','근무일자','출근일자','date']],
+  ['in',     ['출근','출근시간','출근시각']],
+  ['out',    ['퇴근','퇴근시간','퇴근시각']],
+  ['punch',  ['시각','태그시간','인증시간','출입시간','인증일시','시간']],
+  ['status', ['근태코드명','근태코드','근태']],
+  ['tc',     ['시간코드']],
+  ['note',   ['비고','기타사항','메모']]
+];
+let upRecs = [], upUnknown = [];
+
+function findHeader(rows) {
+  for (let i = 0; i < Math.min(rows.length, 15); i++) {
+    const h = rows[i].map(c => String(c).replace(/\s/g, ''));
+    const map = {}, used = new Set();
+    HEAD.forEach(([k, keys]) => { const j = h.findIndex((c, x) => !used.has(x) && keys.includes(c)); if (j >= 0) { map[k] = j; used.add(j); } });
+    HEAD.forEach(([k, keys]) => { if (map[k] !== undefined) return; const j = h.findIndex((c, x) => c && !used.has(x) && keys.some(key => c.includes(key))); if (j >= 0) { map[k] = j; used.add(j); } });
+    if ((map.emp_no !== undefined || map.name !== undefined) && (map.in !== undefined || map.punch !== undefined)) return { row: i, map };
+  }
+  return null;
+}
+function parseDate(v) {
+  if (v === '' || v == null) return null;
+  if (typeof v === 'number') { const d = XLSX.SSF.parse_date_code(v); return d ? `${d.y}-${String(d.m).padStart(2,'0')}-${String(d.d).padStart(2,'0')}` : null; }
+  const m = String(v).match(/(\d{4})\D?(\d{1,2})\D?(\d{1,2})/);
+  return m ? `${m[1]}-${m[2].padStart(2,'0')}-${m[3].padStart(2,'0')}` : null;
+}
+function parseTime(v) {
+  if (v === '' || v == null) return null;
+  if (typeof v === 'number') { const f = v % 1, t = Math.round(f * 1440); return `${String(Math.floor(t/60) % 24).padStart(2,'0')}:${String(t%60).padStart(2,'0')}`; }
+  const s = String(v).trim();
+  let m = s.match(/(\d{1,2}):(\d{2})/);
+  if (/오후|PM/i.test(s) && m) { const h = Number(m[1]) % 12 + 12; return `${String(h).padStart(2,'0')}:${m[2]}`; }
+  if (m) return `${m[1].padStart(2,'0')}:${m[2]}`;
+  m = s.match(/^(\d{2})(\d{2})$/);
+  return m ? `${m[1]}:${m[2]}` : null;
+}
+function guessTc(date, inT) {
+  const w = dayInfo(date).w;
+  if (w === 0 || w === 6) return Object.keys(CONFIG.TIME_CODES).find(k => k.startsWith('휴일')) || CONFIG.DEFAULT_TC;
+  if (!inT) return CONFIG.DEFAULT_TC;
+  let best = CONFIG.DEFAULT_TC, gap = 1e9;
+  Object.entries(CONFIG.TIME_CODES).forEach(([k, [st]]) => { if (k.startsWith('휴일')) return; const g = Math.abs(mins(st) - mins(inT)); if (g < gap) { gap = g; best = k; } });
+  return best;
+}
+async function readFile(file) {
+  const buf = await file.arrayBuffer();
+  if (/\.csv$/i.test(file.name)) {
+    let text; try { text = new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch { text = new TextDecoder('euc-kr').decode(buf); }
+    return XLSX.read(text, { type: 'string', raw: true });
+  }
+  return XLSX.read(buf, { type: 'array' });
+}
+
+$('#upBtn').onclick = () => $('#upFile').click();
+$('#upFile').onchange = async e => {
+  const file = e.target.files[0]; e.target.value = ''; if (!file) return;
+  try {
+    const wb = await readFile(file);
+    const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: '' });
+    const hd = findHeader(rows);
+    if (!hd) return alert('제목 줄을 찾지 못했어요.\n파일 첫 줄에 [사번 또는 성명] 과 [출근·퇴근 또는 시각] 제목이 있어야 해요.');
+    const M = hd.map, g = (r, k) => M[k] === undefined ? '' : r[M[k]];
+    const agg = {};
+    rows.slice(hd.row + 1).forEach(r => {
+      const no = String(g(r,'emp_no')).trim(), nm = String(g(r,'name')).trim();
+      if (!no && !nm) return;
+      const date = parseDate(g(r,'date')) || parseDate(g(r,'punch')) || parseDate(g(r,'in'));
+      if (!date) return;
+      const key = (no || nm) + '|' + date;
+      const a = agg[key] = agg[key] || { emp_no: no, name: nm, date, times: [], ins: [], outs: [], status: '', tc: '', note: '' };
+      const p = parseTime(g(r,'punch')), i = parseTime(g(r,'in')), o = parseTime(g(r,'out'));
+      if (p) a.times.push(p); if (i) a.ins.push(i); if (o) a.outs.push(o);
+      if (g(r,'status')) a.status = String(g(r,'status')).trim();
+      if (g(r,'tc')) a.tc = String(g(r,'tc')).trim();
+      if (g(r,'note')) a.note = String(g(r,'note')).trim();
+    });
+    upRecs = Object.values(agg).map(a => {
+      const all = [...a.ins, ...a.times].sort(), outs = [...a.outs, ...a.times].sort();
+      const inT = all[0] || null; let outT = outs.length ? outs[outs.length - 1] : null;
+      if (!a.outs.length && a.times.length < 2 && !a.ins.length) outT = null;
+      if (outT === inT && !a.outs.length) outT = null;
+      const st = normStatus(a.status);
+      return { ...a, in: inT, out: outT, status: STATUSES.includes(st) ? st : '', tc: CONFIG.TIME_CODES[a.tc] ? a.tc : '' };
+    }).sort((x, y) => x.date.localeCompare(y.date));
+    if (!upRecs.length) return alert('등록할 데이터가 없어요. 날짜와 시간 칸을 확인해 주세요.');
+    const findEmp = r => employees.find(e => r.emp_no && e.emp_no === r.emp_no) || employees.find(e => e.name === r.name);
+    upUnknown = [...new Map(upRecs.filter(r => !findEmp(r)).map(r => [r.emp_no || r.name, r])).values()];
+    const dates = upRecs.map(r => r.date);
+    $('#upSummary').innerHTML = `파일: <b>${esc(file.name)}</b> · ${upRecs.length}건 · ${dates[0]} ~ ${dates[dates.length-1]}` +
+      (upUnknown.length ? `<br><span style="color:var(--red)">명단에 없는 직원 ${upUnknown.length}명: ${upUnknown.slice(0,8).map(r => esc(r.name || r.emp_no)).join(', ')}${upUnknown.length > 8 ? ' …' : ''}</span>` : '');
+    $('#upTable').innerHTML = `<thead><tr><th>사번</th><th>성명</th><th>일자</th><th>출근</th><th>퇴근</th><th>근태코드</th><th>시간코드</th></tr></thead><tbody>` +
+      upRecs.slice(0, 50).map(r => `<tr><td>${esc(r.emp_no)}</td><td>${esc(r.name)}</td><td>${r.date}</td><td>${r.in || ''}</td><td>${r.out || ''}</td><td>${r.status || '(자동)'}</td><td>${r.tc || '(자동)'}</td></tr>`).join('') +
+      (upRecs.length > 50 ? `<tr><td colspan="7" class="hint">… 외 ${upRecs.length - 50}건</td></tr>` : '') + '</tbody>';
+    $('#upModal').classList.remove('hidden');
+  } catch (err) { alert('파일을 읽지 못했어요: ' + err.message); }
+};
+$('#upCancel').onclick = () => $('#upModal').classList.add('hidden');
+$('#upGo').onclick = async () => {
+  $('#upGo').disabled = true;
+  try {
+    if (upUnknown.length && $('#upAuto').checked) {
+      const { error } = await sb.from('employees').insert(upUnknown.map(r => ({ emp_no: r.emp_no || null, name: r.name || r.emp_no })));
+      if (error) throw error;
+      await loadEmployees();
+    }
+    const findEmp = r => employees.find(e => r.emp_no && e.emp_no === r.emp_no) || employees.find(e => e.name === r.name);
+    const dates = upRecs.map(r => r.date);
+    const { data: exist, error: e1 } = await sb.from('attendance').select('*').gte('work_date', dates[0]).lte('work_date', dates[dates.length-1]);
+    if (e1) throw e1;
+    const ex = {}; exist.forEach(r => ex[r.employee_id + '|' + r.work_date] = r);
+    const now = new Date().toISOString(), out = new Map(); let skip = 0;
+    upRecs.forEach(r => {
+      const emp = findEmp(r); if (!emp) { skip++; return; }
+      const old = ex[emp.id + '|' + r.date];
+      const keepOld = old && !r.status && !['출근','휴일근무','지각','조퇴','특근'].includes(old.status);   // 연차 등 이미 입력한 근태는 유지
+      const w = dayInfo(r.date).w;
+      out.set(emp.id + '|' + r.date, {
+        work_date: r.date, employee_id: emp.id,
+        status: keepOld ? normStatus(old.status) : (r.status || (r.in ? ((w === 0 || w === 6) ? '휴일근무' : '출근') : (old ? normStatus(old.status) : '결근'))),
+        time_code: r.tc || (keepOld ? old.time_code : guessTc(r.date, r.in)),
+        clock_in: r.in, clock_out: r.out,
+        out_minutes: old ? old.out_minutes || 0 : 0,
+        note: r.note || (old ? old.note : null),
+        updated_by: userEmail, updated_at: now
+      });
+    });
+    const rows = [...out.values()];
+    for (let i = 0; i < rows.length; i += 500) {
+      const { error } = await sb.from('attendance').upsert(rows.slice(i, i + 500), { onConflict: 'work_date,employee_id' });
+      if (error) throw error;
+    }
+    $('#upModal').classList.add('hidden');
+    alert(`${rows.length}건 등록했어요.` + (skip ? `\n명단에 없어 건너뛴 ${skip}건이 있어요.` : ''));
+    loadDay();
+  } catch (err) { alert('등록 실패: ' + err.message); }
+  finally { $('#upGo').disabled = false; }
+};
 
 init();
 </script>
