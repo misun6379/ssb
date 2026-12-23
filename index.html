@@ -77,6 +77,13 @@
   .modal input, .modal select { width:100%; }
   .modal .btns { display:flex; gap:8px; margin-top:14px; }
   .modal .btns .btn { flex:1; }
+  .g2 { display:grid; grid-template-columns:1fr 1fr; gap:0 10px; }
+  .g3 { display:grid; grid-template-columns:1fr 1fr 1fr; gap:0 8px; }
+  .btn.on-tab { background:#1f2a3a; color:#fff; border-color:#1f2a3a; }
+  #staffTable td { text-align:center; }
+  #staffTable td.l { text-align:left; }
+  #staffTable tbody tr { cursor:pointer; }
+  #staffTable tbody tr:hover { background:#f3f7ff; }
   #toast { position:fixed; left:50%; bottom:24px; transform:translateX(-50%); background:#1f2a3a; color:#fff; padding:10px 18px; border-radius:20px; font-size:14px; opacity:0; transition:.3s; pointer-events:none; z-index:30; }
   #toast.show { opacity:1; }
 
@@ -156,21 +163,23 @@
 
     <!-- 직원 관리 -->
     <section id="tab-staff" class="hidden">
-      <div class="panel staff">
-        <b>직원 추가</b>
-        <div class="bar" style="margin-top:8px">
-          <input id="newNo" placeholder="사번" style="width:110px">
-          <input id="newName" placeholder="이름" style="flex:1">
-          <input id="newPos" placeholder="배치/직급(선택)" style="width:130px">
-          <button class="btn pri" id="addBtn">추가</button>
+      <div class="panel">
+        <div class="bar">
+          <button class="btn on-tab" id="vAct">재직자</button>
+          <button class="btn" id="vRes">퇴사자 보관함</button>
+          <input id="sSearch" placeholder="사번·이름·배치 검색" style="width:180px">
+          <div class="right">
+            <button class="btn" id="sCsv">명단 엑셀(CSV)</button>
+            <button class="btn pri" id="sAdd">+ 직원 추가</button>
+          </div>
         </div>
-        <details>
+        <details style="margin-bottom:10px">
           <summary class="hint">여러 명 한 번에 등록</summary>
-          <p class="hint">한 줄에 한 명씩 <b>사번,이름,배치</b> 형식으로 적어 주세요. 엑셀에서 세 칸을 복사해 붙여넣어도 돼요.</p>
-          <textarea id="bulk" rows="8" style="width:100%" placeholder="S250305,김수영,피킹&#10;S251005,김구식"></textarea>
+          <p class="hint">한 줄에 한 명씩 <b>사번, 이름, 배치, 입사일, 성별, 연락처</b> 순서로 적어 주세요. 엑셀에서 여러 칸을 복사해 붙여넣어도 돼요. 뒤쪽 칸은 비워도 돼요.</p>
+          <textarea id="bulk" rows="6" style="width:100%" placeholder="S250305,김수영,피킹,2025-03-05,여,010-1234-5678"></textarea>
           <button class="btn pri" id="bulkBtn" style="margin-top:6px">한 번에 등록</button>
         </details>
-        <div id="staffList" style="margin-top:14px"></div>
+        <div class="scroll" style="max-height:calc(100vh - 260px)"><table id="staffTable"></table></div>
       </div>
     </section>
   </main>
@@ -195,6 +204,42 @@
     </div>
   </div>
 </div>
+<!-- 직원 정보 팝업 -->
+<div class="modal hidden" id="eModal">
+  <div class="box" style="width:520px">
+    <b id="eTitle">직원 정보</b>
+    <div class="g2">
+      <div><label>사번</label><input id="eNo"></div>
+      <div><label>성명 *</label><input id="eName"></div>
+      <div><label>배치/직급</label><input id="ePos"></div>
+      <div><label>성별</label><select id="eGender"><option value="">-</option><option>남</option><option>여</option></select></div>
+      <div><label>입사일</label><input type="date" id="eHire"></div>
+      <div><label>연락처</label><input id="ePhone" placeholder="010-0000-0000"></div>
+    </div>
+    <div style="margin-top:12px; font-weight:700; font-size:13px">비상연락망</div>
+    <div class="g3">
+      <div><label>이름</label><input id="eEmName"></div>
+      <div><label>관계</label><input id="eEmRel" placeholder="배우자, 부모 등"></div>
+      <div><label>연락처</label><input id="eEmPhone"></div>
+    </div>
+    <label>메모</label><input id="eMemo">
+    <div id="eResign" class="hidden" style="margin-top:12px; padding:10px; background:#fdf3f2; border-radius:8px">
+      <div style="font-weight:700; font-size:13px; color:var(--red)">퇴사 정보</div>
+      <div class="g2">
+        <div><label>퇴사일</label><input type="date" id="eResDate"></div>
+        <div><label>퇴사사유</label><input id="eResReason" placeholder="자진퇴사, 계약만료 등"></div>
+      </div>
+    </div>
+    <div class="btns">
+      <button class="btn danger" id="eResignBtn">퇴사 처리</button>
+      <button class="btn" id="eBackBtn">복직</button>
+      <button class="btn danger" id="eDelBtn">완전 삭제</button>
+      <button class="btn" id="eClose">닫기</button>
+      <button class="btn pri" id="eSave">저장</button>
+    </div>
+  </div>
+</div>
+
 <!-- 원본 데이터 업로드 미리보기 -->
 <div class="modal hidden" id="upModal">
   <div class="box" style="width:760px">
@@ -360,37 +405,91 @@ $('#empTable').onclick = e => {
   selId = Number(tr.dataset.id); renderEmpList(); renderDetail();
 };
 
-function renderStaff() {
-  const act = employees.filter(e => e.active).length;
-  $('#staffList').innerHTML = `<b>직원 명단</b> <span class="hint">재직 ${act}명</span>` +
-    employees.map(e => `<div class="row">
-      <span class="${e.active ? '' : 'off'}">${esc(e.emp_no)} &nbsp;<b>${esc(e.name)}</b> <span class="hint">${esc(e.position)}</span></span>
-      <button class="btn" data-toggle="${e.id}">${e.active ? '퇴사 처리' : '재직 복귀'}</button></div>`).join('') +
-    (employees.length ? '' : '<p class="hint">아직 등록된 직원이 없어요.</p>');
+/* ---------- 직원 관리 (재직자 / 퇴사자 보관함) ---------- */
+let staffView = 'act', eEditing = null;
+const tenure = d => { if (!d) return ''; const a = new Date(d + 'T00:00:00'), b = new Date(); let m = (b.getFullYear() - a.getFullYear()) * 12 + b.getMonth() - a.getMonth(); if (b.getDate() < a.getDate()) m--; if (m < 0) return ''; return (m >= 12 ? Math.floor(m / 12) + '년 ' : '') + (m % 12) + '개월'; };
+function staffRows() {
+  const q = $('#sSearch').value.trim();
+  return employees.filter(e => (staffView === 'act' ? e.active : !e.active) &&
+    (!q || [e.emp_no, e.name, e.position].some(v => (v || '').includes(q))));
 }
-$('#staffList').onclick = async e => {
-  const id = e.target.dataset.toggle; if (!id) return;
-  const emp = employees.find(x => x.id == id);
-  await sb.from('employees').update({ active: !emp.active }).eq('id', id);
-  await loadEmployees(); renderStaff(); toast('변경했어요');
+function renderStaff() {
+  const act = employees.filter(e => e.active).length, res = employees.length - act;
+  $('#vAct').textContent = `재직자 ${act}명`; $('#vRes').textContent = `퇴사자 보관함 ${res}명`;
+  $('#vAct').classList.toggle('on-tab', staffView === 'act'); $('#vRes').classList.toggle('on-tab', staffView === 'res');
+  const rs = staffView === 'res', list = staffRows();
+  $('#staffTable').innerHTML = `<thead><tr><th>No</th><th>사번</th><th>성명</th><th>배치/직급</th><th>성별</th><th>입사일</th><th>근속</th><th>연락처</th><th>비상연락망</th>${rs ? '<th>퇴사일</th><th>퇴사사유</th>' : ''}<th>메모</th></tr></thead><tbody>` +
+    (list.length ? list.map((e, i) => `<tr data-id="${e.id}"><td>${i+1}</td><td>${esc(e.emp_no)}</td><td><b>${esc(e.name)}</b></td><td>${esc(e.position)}</td><td>${esc(e.gender)}</td>
+      <td>${e.hire_date || ''}</td><td>${rs ? '' : tenure(e.hire_date)}</td><td>${esc(e.phone)}</td>
+      <td class="l">${e.emergency_phone ? esc(`${e.emergency_name || ''}(${e.emergency_relation || ''}) ${e.emergency_phone}`) : ''}</td>
+      ${rs ? `<td>${e.resign_date || ''}</td><td class="l">${esc(e.resign_reason)}</td>` : ''}<td class="l">${esc(e.memo)}</td></tr>`).join('')
+      : `<tr><td colspan="13" class="hint" style="padding:20px">${rs ? '퇴사자가 없어요.' : '등록된 직원이 없어요. [+ 직원 추가]를 눌러 주세요.'}</td></tr>`) + '</tbody>';
+}
+$('#vAct').onclick = () => { staffView = 'act'; renderStaff(); };
+$('#vRes').onclick = () => { staffView = 'res'; renderStaff(); };
+$('#sSearch').oninput = renderStaff;
+$('#staffTable').onclick = e => { const tr = e.target.closest('tr[data-id]'); if (tr) openEmp(employees.find(x => x.id == tr.dataset.id)); };
+$('#sAdd').onclick = () => openEmp(null);
+
+const EF = { emp_no:'#eNo', name:'#eName', position:'#ePos', gender:'#eGender', hire_date:'#eHire', phone:'#ePhone', emergency_name:'#eEmName', emergency_relation:'#eEmRel', emergency_phone:'#eEmPhone', memo:'#eMemo', resign_date:'#eResDate', resign_reason:'#eResReason' };
+function openEmp(emp) {
+  eEditing = emp;
+  $('#eTitle').textContent = emp ? `직원 정보 · ${emp.name}${emp.active ? '' : ' (퇴사)'}` : '직원 추가';
+  Object.entries(EF).forEach(([k, sel]) => $(sel).value = emp ? (emp[k] || '') : '');
+  const resigned = emp && !emp.active;
+  $('#eResign').classList.toggle('hidden', !resigned);
+  $('#eResignBtn').classList.toggle('hidden', !emp || resigned);
+  $('#eBackBtn').classList.toggle('hidden', !resigned);
+  $('#eDelBtn').classList.toggle('hidden', !resigned);
+  $('#eModal').classList.remove('hidden');
+}
+function empForm() { const o = {}; Object.entries(EF).forEach(([k, sel]) => o[k] = $(sel).value.trim() || null); return o; }
+$('#eClose').onclick = () => $('#eModal').classList.add('hidden');
+$('#eSave').onclick = async () => {
+  const f = empForm(); if (!f.name) return toast('성명을 입력하세요');
+  if (eEditing && eEditing.active) { delete f.resign_date; delete f.resign_reason; }
+  const q = eEditing ? sb.from('employees').update(f).eq('id', eEditing.id) : sb.from('employees').insert({ ...f, active: true, resign_date: null, resign_reason: null });
+  const { error } = await q; if (error) return toast('저장 실패: ' + error.message);
+  $('#eModal').classList.add('hidden'); await loadEmployees(); renderStaff(); toast('저장했어요');
 };
-$('#addBtn').onclick = async () => {
-  const name = $('#newName').value.trim(); if (!name) return toast('이름을 입력하세요');
-  const { error } = await sb.from('employees').insert({ emp_no: $('#newNo').value.trim() || null, name, position: $('#newPos').value.trim() || null });
-  if (error) return toast('추가 실패: ' + error.message);
-  ['#newNo','#newName','#newPos'].forEach(s => $(s).value = '');
-  await loadEmployees(); renderStaff(); toast('추가했어요');
+$('#eResignBtn').onclick = async () => {
+  const d = prompt(`${eEditing.name} 님을 퇴사 처리할까요?\n퇴사일을 입력하세요 (예: 2026-12-31)`, ymd(new Date())); if (d === null) return;
+  if (!parseDate(d)) return toast('날짜 형식을 확인하세요');
+  const reason = prompt('퇴사사유 (선택)', '') ?? '';
+  const { error } = await sb.from('employees').update({ ...empForm(), active: false, resign_date: parseDate(d), resign_reason: reason || null }).eq('id', eEditing.id);
+  if (error) return toast('실패: ' + error.message);
+  $('#eModal').classList.add('hidden'); await loadEmployees(); renderStaff(); toast('퇴사자 보관함으로 옮겼어요');
+};
+$('#eBackBtn').onclick = async () => {
+  if (!confirm(`${eEditing.name} 님을 재직자로 되돌릴까요?`)) return;
+  const { error } = await sb.from('employees').update({ ...empForm(), active: true, resign_date: null, resign_reason: null }).eq('id', eEditing.id);
+  if (error) return toast('실패: ' + error.message);
+  $('#eModal').classList.add('hidden'); await loadEmployees(); renderStaff(); toast('재직자로 되돌렸어요');
+};
+$('#eDelBtn').onclick = async () => {
+  const typed = prompt(`⚠️ 완전 삭제하면 ${eEditing.name} 님의 직원 정보와 지금까지의 근태 기록이 모두 지워지고 되돌릴 수 없어요.\n보관만 하려면 [취소]를 누르세요.\n\n정말 지우려면 이름 "${eEditing.name}" 을(를) 입력하세요.`);
+  if (typed !== eEditing.name) return typed === null ? null : toast('이름이 달라서 삭제하지 않았어요');
+  const { error } = await sb.from('employees').delete().eq('id', eEditing.id);
+  if (error) return toast('삭제 실패: ' + error.message);
+  $('#eModal').classList.add('hidden'); await loadEmployees(); renderStaff(); toast('완전히 삭제했어요');
 };
 $('#bulkBtn').onclick = async () => {
   const rows = $('#bulk').value.split('\n').map(l => l.trim()).filter(Boolean).map(l => {
     const p = l.split(/[,\t]/).map(s => s.trim());
-    return p.length === 1 ? { name: p[0] } : { emp_no: p[0] || null, name: p[1], position: p[2] || null };
+    if (p.length === 1) return { name: p[0] };
+    return { emp_no: p[0] || null, name: p[1], position: p[2] || null, hire_date: parseDate(p[3] || '') , gender: p[4] || null, phone: p[5] || null };
   }).filter(r => r.name);
   if (!rows.length) return toast('입력된 이름이 없어요');
   const { error } = await sb.from('employees').insert(rows);
   if (error) return toast('등록 실패: ' + error.message);
   $('#bulk').value = '';
   await loadEmployees(); renderStaff(); toast(rows.length + '명 등록했어요');
+};
+$('#sCsv').onclick = () => {
+  const rs = staffView === 'res', list = staffRows();
+  downloadCSV(`${rs ? '퇴사자' : '재직자'}명단_${ymd(new Date())}.csv`,
+    [['사번','성명','배치/직급','성별','입사일','근속','연락처','비상연락 이름','관계','비상연락처','퇴사일','퇴사사유','메모'],
+     ...list.map(e => [e.emp_no, e.name, e.position, e.gender, e.hire_date, rs ? '' : tenure(e.hire_date), e.phone, e.emergency_name, e.emergency_relation, e.emergency_phone, e.resign_date, e.resign_reason, e.memo])]);
 };
 
 /* ---------- 근태관리 (월별 개인) ---------- */
