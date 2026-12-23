@@ -6,6 +6,7 @@
 <title>FP물류팀 근태관리</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/html2pdf.js@0.10.1/dist/html2pdf.bundle.min.js"></script>
 <style>
   :root { --bg:#eef0f3; --card:#fff; --line:#dfe3e8; --text:#1d2430; --sub:#6b7480; --main:#2f6fed; --red:#c0392b; --blue:#2f6fed; --green:#2e9b5f; --orange:#e08a1e; }
   * { box-sizing:border-box; }
@@ -84,6 +85,7 @@
   #staffTable td.l { text-align:left; }
   #staffTable tbody tr { cursor:pointer; }
   #staffTable tbody tr:hover { background:#f3f7ff; }
+  .btn.dl { background:#f2f6ff; border-color:#c9d8f5; color:#2450b5; }
   #toast { position:fixed; left:50%; bottom:24px; transform:translateX(-50%); background:#1f2a3a; color:#fff; padding:10px 18px; border-radius:20px; font-size:14px; opacity:0; transition:.3s; pointer-events:none; z-index:30; }
   #toast.show { opacity:1; }
 
@@ -124,8 +126,10 @@
           <button class="btn" id="mNext">▶</button>
           <span class="hint">마감용 — 기본은 지난달 · 시간은 ERP처럼 시.분 · 행을 누르면 수정</span>
           <div class="right">
-            <button class="btn" id="csvOne">엑셀(CSV) · 선택한 사람</button>
-            <button class="btn" id="csvAll">엑셀(CSV) · 전체</button>
+            <button class="btn dl" id="xOne">⬇ 엑셀 · 선택한 사람</button>
+            <button class="btn dl" id="xAll">⬇ 엑셀 · 전체</button>
+            <button class="btn dl" id="pOne">⬇ PDF · 선택한 사람</button>
+            <button class="btn dl" id="pAll">⬇ PDF · 전체</button>
           </div>
         </div>
         <div class="att">
@@ -153,6 +157,8 @@
             <button class="btn" id="upBtn">📂 원본 데이터 업로드</button>
             <input type="file" id="upFile" accept=".xlsx,.xls,.csv" class="hidden">
             <button class="btn" id="fillBtn">미입력 전원 정상출근</button>
+            <button class="btn dl" id="xDay">⬇ 엑셀</button>
+            <button class="btn dl" id="pDay">⬇ PDF</button>
             <button class="btn pri" id="saveBtn">저장</button>
           </div>
         </div>
@@ -169,7 +175,8 @@
           <button class="btn" id="vRes">퇴사자 보관함</button>
           <input id="sSearch" placeholder="사번·이름·배치 검색" style="width:180px">
           <div class="right">
-            <button class="btn" id="sCsv">명단 엑셀(CSV)</button>
+            <button class="btn dl" id="xStaff">⬇ 엑셀</button>
+            <button class="btn dl" id="pStaff">⬇ PDF</button>
             <button class="btn pri" id="sAdd">+ 직원 추가</button>
           </div>
         </div>
@@ -485,12 +492,6 @@ $('#bulkBtn').onclick = async () => {
   $('#bulk').value = '';
   await loadEmployees(); renderStaff(); toast(rows.length + '명 등록했어요');
 };
-$('#sCsv').onclick = () => {
-  const rs = staffView === 'res', list = staffRows();
-  downloadCSV(`${rs ? '퇴사자' : '재직자'}명단_${ymd(new Date())}.csv`,
-    [['사번','성명','배치/직급','성별','입사일','근속','연락처','비상연락 이름','관계','비상연락처','퇴사일','퇴사사유','메모'],
-     ...list.map(e => [e.emp_no, e.name, e.position, e.gender, e.hire_date, rs ? '' : tenure(e.hire_date), e.phone, e.emergency_name, e.emergency_relation, e.emergency_phone, e.resign_date, e.resign_reason, e.memo])]);
-};
 
 /* ---------- 근태관리 (월별 개인) ---------- */
 async function loadMonth() {
@@ -588,14 +589,82 @@ function csvRowsFor(emp) {
   return personRows(emp.id).map(x => [emp.emp_no, emp.name, x.date, x.info.yo, x.info.gubun, workLabel(x.info, x.st), x.st, x.tc,
     hhmm(x.r && x.r.clock_in), hhmm(x.r && x.r.clock_out), ...COLS.map(([k]) => fmt(x.c[k])), x.r && x.r.note]);
 }
-$('#csvOne').onclick = () => {
-  const emp = employees.find(e => e.id === selId); if (!emp) return toast('직원을 선택하세요');
-  downloadCSV(`근태_${emp.name}_${$('#month').value}.csv`, [CSV_HEAD, ...csvRowsFor(emp)]);
-};
-$('#csvAll').onclick = () => {
-  const list = employees.filter(e => e.active || monthRecs.some(r => r.employee_id === e.id));
-  downloadCSV(`근태_전체_${$('#month').value}.csv`, [CSV_HEAD, ...list.flatMap(csvRowsFor)]);
-};
+
+/* ---------- 다운로드 (엑셀 / PDF) ---------- */
+const stamp = () => ymd(new Date());
+function exportXlsx(filename, sheets) {
+  const wb = XLSX.utils.book_new(), used = new Set();
+  sheets.forEach(sh => {
+    const aoa = [[sh.title], [], sh.head, ...sh.rows.map(r => r.map(v => v ?? ''))];
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    ws['!cols'] = sh.head.map((h, i) => ({ wch: Math.min(28, Math.max(String(h).length * 2, ...sh.rows.slice(0, 200).map(r => String(r[i] ?? '').length * 1.6), 6)) }));
+    let name = String(sh.name).replace(/[\[\]:*?\/\\]/g, '').slice(0, 28) || 'Sheet', n = name, k = 2;
+    while (used.has(n)) n = name + '_' + k++; used.add(n);
+    XLSX.utils.book_append_sheet(wb, ws, n);
+  });
+  XLSX.writeFile(wb, filename);
+}
+function exportPdf(filename, sections, landscape = true) {
+  toast('PDF 만드는 중…');
+  const wrap = document.createElement('div');
+  wrap.style.cssText = 'font-family:"Malgun Gothic","Apple SD Gothic Neo",sans-serif; color:#111; width:' + (landscape ? '1030px' : '720px');
+  wrap.innerHTML = `<style>
+    .pdf-sec{page-break-after:always} .pdf-sec:last-child{page-break-after:auto}
+    .pdf-sec h2{font-size:16px;margin:0 0 4px} .pdf-sec p{font-size:11px;color:#666;margin:0 0 8px}
+    .pdf-sec table{border-collapse:collapse;width:100%;font-size:9px;table-layout:fixed}
+    .pdf-sec th{background:#1f2a3a;color:#fff;padding:4px 2px;border:1px solid #1f2a3a;word-break:keep-all}
+    .pdf-sec td{border:1px solid #ccd;padding:3px 2px;text-align:center;word-break:break-all;white-space:normal}
+    .pdf-sec tr.sum td{background:#eef1f5;font-weight:700} .pdf-sec tr{page-break-inside:avoid}</style>` +
+    sections.map(sc => `<div class="pdf-sec"><h2>${esc(sc.title)}</h2><p>FP물류팀 근태관리 · 출력일 ${stamp()}${sc.sub ? ' · ' + esc(sc.sub) : ''}</p>
+      <table><thead><tr>${sc.head.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>
+      ${sc.rows.map((r, i) => `<tr class="${sc.sumRow === i ? 'sum' : ''}">${r.map(v => `<td>${esc(v)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`).join('');
+  return html2pdf().set({
+    margin: 8, filename, image: { type: 'jpeg', quality: 0.95 },
+    html2canvas: { scale: 2, useCORS: true, scrollX: 0, scrollY: 0 },
+    jsPDF: { unit: 'mm', format: 'a4', orientation: landscape ? 'landscape' : 'portrait' },
+    pagebreak: { mode: ['css', 'legacy'], avoid: 'tr' }
+  }).from(wrap).save().then(() => toast('PDF 저장했어요')).catch(err => alert('PDF 실패: ' + err.message));
+}
+
+/* 일별 입력 */
+const DAY_HEAD = ['사번','성명','근태코드','시간코드','출근','퇴근','외출(분)','계','연장','기타사항'];
+function daySection() {
+  const date = $('#date').value, info = dayInfo(date);
+  const rows = dayEmployees().map(e => { const r = dayRows[e.id] || {}, c = calc(date, r.status ? r : null);
+    return [e.emp_no, e.name, r.status || '미입력', r.time_code, r.clock_in, r.clock_out, r.out_minutes || '', fmt(c.계), fmt(c.연장), r.note]; });
+  return { name: date, title: `일별 근태 · ${date} (${info.yo})`, sub: dirty.size ? '※ 저장하지 않은 내용 포함' : '', head: DAY_HEAD, rows };
+}
+$('#xDay').onclick = () => { const sc = daySection(); exportXlsx(`일별근태_${sc.name}.xlsx`, [sc]); };
+$('#pDay').onclick = () => { const sc = daySection(); exportPdf(`일별근태_${sc.name}.pdf`, [sc]); };
+
+/* 근태관리 (월별) */
+const MON_HEAD = ['일자','요일','구분','근무','근태코드명','시간코드','출근','퇴근', ...COLS.map(([,h]) => h), '기타사항'];
+function monSection(emp) {
+  const rows = personRows(emp.id), t = sumRows(rows), m = $('#month').value;
+  return { name: emp.name, title: `${m} 근태 · ${emp.name} (${emp.position || '미배치'})`, sub: `출근 ${t.출근일}일 · 조출 ${t.조출일}일`, head: MON_HEAD, sumRow: 0,
+    rows: [[`합계`, '', '', '', `출근 ${t.출근일}일`, `조출 ${t.조출일}일`, '', '', ...COLS.map(([k]) => fmt(t[k], true)), ''],
+      ...rows.map(x => [x.date, x.info.yo, x.info.gubun, workLabel(x.info, x.st), x.st || '미입력', x.tc, hhmm(x.r && x.r.clock_in), hhmm(x.r && x.r.clock_out), ...COLS.map(([k]) => fmt(x.c[k])), x.r && x.r.note])] };
+}
+function monSummary(list) {
+  return { name: '요약', title: `${$('#month').value} 근태 요약 (전체 ${list.length}명)`, head: ['사번','성명','배치/직급','출근일','조출일', ...COLS.map(([,h]) => h)],
+    rows: list.map(e => { const t = sumRows(personRows(e.id)); return [e.emp_no, e.name, e.position, t.출근일, t.조출일, ...COLS.map(([k]) => fmt(t[k], true))]; }) };
+}
+const monList = () => employees.filter(e => e.active || monthRecs.some(r => r.employee_id === e.id));
+const selEmp = () => { const e = employees.find(x => x.id === selId); if (!e) toast('직원을 선택하세요'); return e; };
+$('#xOne').onclick = () => { const e = selEmp(); if (e) exportXlsx(`근태_${$('#month').value}_${e.name}.xlsx`, [monSection(e)]); };
+$('#pOne').onclick = () => { const e = selEmp(); if (e) exportPdf(`근태_${$('#month').value}_${e.name}.pdf`, [monSection(e)]); };
+$('#xAll').onclick = () => { const l = monList(); exportXlsx(`근태_${$('#month').value}_전체.xlsx`, [monSummary(l), ...l.map(monSection)]); };
+$('#pAll').onclick = () => { const l = monList(); exportPdf(`근태_${$('#month').value}_전체.pdf`, [monSummary(l), ...l.map(monSection)]); };
+
+/* 직원 관리 */
+function staffSection() {
+  const rs = staffView === 'res', list = staffRows();
+  return { name: rs ? '퇴사자' : '재직자', title: `${rs ? '퇴사자' : '재직자'} 명단 (${list.length}명)`,
+    head: ['No','사번','성명','배치/직급','성별','입사일','근속','연락처','비상연락 이름','관계','비상연락처', ...(rs ? ['퇴사일','퇴사사유'] : []), '메모'],
+    rows: list.map((e, i) => [i + 1, e.emp_no, e.name, e.position, e.gender, e.hire_date, rs ? '' : tenure(e.hire_date), e.phone, e.emergency_name, e.emergency_relation, e.emergency_phone, ...(rs ? [e.resign_date, e.resign_reason] : []), e.memo]) };
+}
+$('#xStaff').onclick = () => { const sc = staffSection(); exportXlsx(`${sc.name}명단_${stamp()}.xlsx`, [sc]); };
+$('#pStaff').onclick = () => { const sc = staffSection(); exportPdf(`${sc.name}명단_${stamp()}.pdf`, [sc]); };
 
 /* ---------- 일별 입력 (하루치 전원) ---------- */
 async function loadDay() {
