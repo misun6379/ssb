@@ -279,7 +279,8 @@ const CONFIG = {
     '정상근무(7시출근)': ['07:00', '16:00'],
     '휴일근무(9시출근)': ['09:00', '18:00']
   },
-  DEFAULT_TC: '정상근무(9시출근)'
+  DEFAULT_TC: '정상근무(9시출근)',
+  OT_UNIT: 15                         // 연장 인정 단위(분): 퇴근 후 15분 단위, 미만은 버림
 };
 /* ============================================================ */
 
@@ -320,15 +321,18 @@ function calc(date, r) {
   const S = mins(tc[0]), E = mins(tc[1]), LS = mins(CONFIG.LUNCH[0]), LE = mins(CONFIG.LUNCH[1]);
   const a = mins(r.clock_in); let b = mins(r.clock_out); if (b <= a) b += 1440;
   const holiday = info.w === 0 || info.w === 6 || st === '휴무' || st === '휴일근무';
-  const lunch = (a < LS && b > LE) ? LE - LS : 0;
+  const U = CONFIG.OT_UNIT, floorU = m => Math.floor(Math.max(0, m) / U) * U;
   res.외출 = Number(r.out_minutes) || 0;
-  const worked = Math.max(0, b - a - lunch - res.외출);
-  res.계 = worked;
-  if (holiday) { res.연장 = worked; }
-  else {
-    res.정상 = Math.min(worked, Math.max(0, 480 - res.연차));
-    res.연장 = worked - res.정상;
-    res.연장조 = a < S ? S - a : 0;
+  if (holiday) {
+    const lunch = (a < LS && b > LE) ? LE - LS : 0;
+    res.연장 = floorU(b - a - lunch - res.외출);            // 휴일근무: 전부 연장 (15분 단위)
+    res.계 = res.연장;
+  } else {
+    const st0 = Math.max(a, S), en0 = Math.min(b, E);      // 기준 출근 전 조기출근은 근무시간에 넣지 않음
+    const lunch = (st0 < LS && en0 > LE) ? LE - LS : 0;
+    res.정상 = Math.min(Math.max(0, en0 - st0 - lunch - res.외출), Math.max(0, 480 - res.연차));
+    res.연장 = b > E ? floorU(b - E) : 0;                   // 연장: 기준 퇴근 이후 15분 단위 (18:15 미만은 0)
+    res.계 = res.정상 + res.연장;
     if (['출근','반반차','반차(오후)'].includes(st)) res.지각 = Math.max(0, a - S);
     if (st === '출근') res.조퇴 = Math.max(0, E - b);
   }
