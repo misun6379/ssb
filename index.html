@@ -196,7 +196,7 @@
           <button class="btn" id="lPrev">◀</button>
           <b id="lYear" style="font-size:16px; min-width:70px; text-align:center"></b>
           <button class="btn" id="lNext">▶</button>
-          <span class="hint">단위: 일 · 연차 1 · 반차 0.5 · 반반차 0.25 · 경조반차는 연차 차감 없음 · 이름 줄을 누르면 수정 창이 떠요</span>
+          <span class="hint">단위: 일 · 연차 1 · 반차 0.5 · 반반차 0.25 · 반차+반반차 0.75 · 경조반차는 연차 차감 없음 · 이름 줄을 누르면 수정 창이 떠요</span>
           <div class="right">
             <button class="btn dl" id="xLeave">⬇ 엑셀</button>
             <button class="btn dl" id="pLeave">⬇ PDF</button>
@@ -358,9 +358,9 @@ const CONFIG = {
 };
 /* ============================================================ */
 
-const STATUSES = ['출근','반차(오전)','반차(오후)','반반차','경조반차(생일)','경조반차(결혼)','연차','휴가','결근','휴무','휴일근무'];
+const STATUSES = ['출근','반차(오전)','반차(오후)','반반차','반차+반반차','경조반차(생일)','경조반차(결혼)','연차','휴가','결근','휴무','휴일근무'];
 const SPECIAL_HALF = { '경조반차(생일)':240, '경조반차(결혼)':240 };   // 연차 차감 없는 반차 (4시간)
-const LEAVE_MIN = { '연차':480, '반차(오전)':240, '반차(오후)':240, '반반차':120 };
+const LEAVE_MIN = { '연차':480, '반차(오전)':240, '반차(오후)':240, '반반차':120, '반차+반반차':360 };
 const COLS = [['지각','지각'],['조퇴','조퇴'],['외출','외출'],['계','계'],['연장조','연장(조)'],['정상','정상'],['연장석','연장(석)'],['야간','야간'],['심야','심야'],['연장','연장'],['연차','연차(시간)']];
 
 const $ = s => document.querySelector(s);
@@ -779,7 +779,7 @@ $('#xStaff').onclick = () => { const sc = staffSection(); exportXlsx(`${sc.name}
 $('#pStaff').onclick = () => { const sc = staffSection(); exportPdf(`${sc.name}명단_${stamp()}.pdf`, [sc]); };
 
 /* ---------- 연차관리 ---------- */
-const LEAVE_DAYS = { '연차':1, '반차(오전)':0.5, '반차(오후)':0.5, '반반차':0.25 };
+const LEAVE_DAYS = { '연차':1, '반차(오전)':0.5, '반차(오후)':0.5, '반반차':0.25, '반차+반반차':0.75 };
 let leaveYear = new Date().getFullYear(), leaveRecs = [], leaveGrants = {}, leaveMonthly = {}, leaveSel = null;
 // 자동 발생연차 추정 (근로기준법·입사일 기준): 1년 미만 = 만근 1개월당 1일(최대 11일), 1년 이상 = 15일 + 2년마다 1일(최대 25일)
 function autoGrant(hire, year) {
@@ -922,8 +922,8 @@ function renderTiles() {
   list.forEach(e => {
     const r = dayRows[e.id] || {}, s = r.status;
     if (!s) c.미입력++;
-    if (['출근','반차(오전)','반차(오후)','반반차','휴일근무', ...Object.keys(SPECIAL_HALF)].includes(s)) c.출근++;
-    if (['연차','휴가','반차(오전)','반차(오후)','반반차', ...Object.keys(SPECIAL_HALF)].includes(s)) c.휴가++;
+    if (['출근','반차(오전)','반차(오후)','반반차','반차+반반차','휴일근무', ...Object.keys(SPECIAL_HALF)].includes(s)) c.출근++;
+    if (['연차','휴가','반차(오전)','반차(오후)','반반차','반차+반반차', ...Object.keys(SPECIAL_HALF)].includes(s)) c.휴가++;
     if (s === '결근') c.결근++;
     if (s && calc($('#date').value, r).지각 > 0) c.지각++;
   });
