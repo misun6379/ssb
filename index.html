@@ -92,6 +92,8 @@
   #leaveTable tr.sel { background:#e3edfd; }
   #leaveTable td.grant { color:var(--main); text-decoration:underline dotted; }
   #leaveTable td.neg { color:var(--red); font-weight:700; }
+  #leaveTable td.mo { color:#2450b5; min-width:34px; }
+  #leaveTable tr.ltot td { background:#f4f5f7; font-weight:700; position:sticky; bottom:0; }
   .chip { display:inline-block; padding:2px 8px; border-radius:10px; background:#eef1f5; margin:2px; font-size:12px; }
   #toast { position:fixed; left:50%; bottom:24px; transform:translateX(-50%); background:#1f2a3a; color:#fff; padding:10px 18px; border-radius:20px; font-size:14px; opacity:0; transition:.3s; pointer-events:none; z-index:30; }
   #toast.show { opacity:1; }
@@ -192,7 +194,7 @@
           <button class="btn" id="lPrev">◀</button>
           <b id="lYear" style="font-size:16px; min-width:70px; text-align:center"></b>
           <button class="btn" id="lNext">▶</button>
-          <span class="hint">연차 1일 · 반차 0.5일 · 반반차 0.25일 · 경조반차는 연차 차감 없음 · 발생연차 칸을 누르면 수정</span>
+          <span class="hint">단위: 일 · 연차 1 · 반차 0.5 · 반반차 0.25 · 경조반차는 연차 차감 없음 · 발생연차 칸을 누르면 수정</span>
           <div class="right">
             <button class="btn dl" id="xLeave">⬇ 엑셀</button>
             <button class="btn dl" id="pLeave">⬇ PDF</button>
@@ -754,7 +756,7 @@ $('#pStaff').onclick = () => { const sc = staffSection(); exportPdf(`${sc.name}�
 
 /* ---------- 연차관리 ---------- */
 const LEAVE_DAYS = { '연차':1, '반차(오전)':0.5, '반차(오후)':0.5, '반반차':0.25 };
-let leaveYear = new Date().getFullYear(), leaveRecs = [], leaveGrants = {}, leaveSel = null;
+let leaveYear = new Date().getFullYear(), leaveRecs = [], leaveGrants = {}, leaveMonthly = {}, leaveSel = null;
 // 자동 발생연차 추정 (근로기준법·입사일 기준): 1년 미만 = 만근 1개월당 1일(최대 11일), 1년 이상 = 15일 + 2년마다 1일(최대 25일)
 function autoGrant(hire, year) {
   if (!hire) return null;
@@ -766,27 +768,34 @@ function autoGrant(hire, year) {
   return Math.min(25, 15 + Math.floor((yrs - 1) / 2));
 }
 const d2 = n => (Math.round(n * 100) / 100).toString();
+const MONTHS = Array.from({ length: 12 }, (_, i) => i + 1);
 async function loadLeave() {
   $('#lYear').textContent = leaveYear + '년';
   const codes = [...Object.keys(LEAVE_DAYS), ...Object.keys(SPECIAL_HALF)];
-  const [a, g] = await Promise.all([
+  const [a, g, mo] = await Promise.all([
     sb.from('attendance').select('employee_id,work_date,status').gte('work_date', `${leaveYear}-01-01`).lte('work_date', `${leaveYear}-12-31`).in('status', codes).order('work_date'),
-    sb.from('leave_balance').select('*').eq('year', leaveYear)
+    sb.from('leave_balance').select('*').eq('year', leaveYear),
+    sb.from('leave_monthly').select('employee_id,month,days').eq('year', leaveYear)
   ]);
-  if (a.error || g.error) return toast('불러오기 실패: ' + (a.error || g.error).message);
+  if (a.error || g.error || mo.error) return toast('불러오기 실패: ' + (a.error || g.error || mo.error).message);
   leaveRecs = a.data; leaveGrants = {}; g.data.forEach(x => leaveGrants[x.employee_id] = x);
+  leaveMonthly = {}; mo.data.forEach(x => (leaveMonthly[x.employee_id] = leaveMonthly[x.employee_id] || {})[x.month] = Number(x.days));
   renderLeave();
 }
 function leaveRows() {
   return employees.filter(e => e.active || leaveRecs.some(r => r.employee_id === e.id)).map(e => {
     const recs = leaveRecs.filter(r => r.employee_id === e.id);
     const cnt = st => recs.filter(r => r.status === st).length;
-    const used = recs.reduce((t, r) => t + (LEAVE_DAYS[r.status] || 0), 0);
+    // 월별 사용: 엑셀로 등록한 달은 그 값, 나머지 달은 근태 기록(연차·반차·반반차)으로 계산
+    const fixed = leaveMonthly[e.id] || {};
+    const months = Array.from({ length: 12 }, (_, i) => i + 1).map(m => m in fixed ? fixed[m]
+      : recs.filter(r => Number(r.work_date.slice(5, 7)) === m).reduce((t, r) => t + (LEAVE_DAYS[r.status] || 0), 0));
+    const used = months.reduce((t, v) => t + v, 0);
     const manual = leaveGrants[e.id], auto = autoGrant(e.hire_date, leaveYear);
     const granted = manual ? Number(manual.granted) : auto;
     const bday = recs.filter(r => r.status === '경조반차(생일)').map(r => r.work_date.slice(5).replace('-', '/'));
     const wed = recs.filter(r => r.status === '경조반차(결혼)').map(r => r.work_date.slice(5).replace('-', '/'));
-    return { e, recs, granted, manual: !!manual, used, left: granted == null ? null : granted - used,
+    return { e, recs, months, granted, manual: !!manual, used, left: granted == null ? null : granted - used,
       연차: cnt('연차'), 반차: cnt('반차(오전)') + cnt('반차(오후)'), 반반차: cnt('반반차'), bday, wed };
   });
 }
@@ -796,13 +805,14 @@ function renderLeave() {
   $('#lTiles').innerHTML = [['대상 인원', rows.length + '명'], ['사용 연차 합계', d2(sum('used')) + '일'], ['잔여 연차 합계', d2(sum('left')) + '일'],
     ['경조반차(생일) 사용', rows.filter(x => x.bday.length).length + '명'], ['경조반차(결혼) 사용', rows.filter(x => x.wed.length).length + '명']]
     .map(([k, v]) => `<div class="tile"><b>${v}</b><span>${k}</span></div>`).join('');
-  $('#leaveTable').innerHTML = `<thead><tr><th>No</th><th>성명</th><th>배치/직급</th><th>입사일</th><th>근속</th><th>발생연차</th><th>사용연차</th><th>잔여연차</th><th>연차(회)</th><th>반차(회)</th><th>반반차(회)</th><th>경조반차(생일)</th><th>경조반차(결혼)</th></tr></thead><tbody>` +
+  $('#leaveTable').innerHTML = `<thead><tr><th>No</th><th>성명</th><th>배치/직급</th><th>입사일</th><th>근속</th><th>발생연차</th><th>사용연차</th><th>잔여연차</th>${MONTHS.map(m => `<th>${m}월</th>`).join('')}<th>경조반차(생일)</th><th>경조반차(결혼)</th></tr></thead><tbody>` +
     rows.map((x, i) => `<tr data-id="${x.e.id}" class="${x.e.id === leaveSel ? 'sel' : ''}"><td>${i+1}</td><td><b>${esc(x.e.name)}</b></td><td>${esc(x.e.position)}</td><td>${x.e.hire_date || ''}</td><td>${tenure(x.e.hire_date)}</td>
       <td class="grant" data-grant="${x.e.id}" title="눌러서 수정">${x.granted == null ? '입력' : d2(x.granted)}${x.manual ? '' : ' <span class="hint">(자동)</span>'}</td>
       <td>${d2(x.used)}</td><td class="${x.left < 0 ? 'neg' : ''}"><b>${x.left == null ? '-' : d2(x.left)}</b></td>
-      <td>${x.연차 || ''}</td><td>${x.반차 || ''}</td><td>${x.반반차 || ''}</td>
+      ${x.months.map(v => `<td class="mo">${v ? d2(v) : ''}</td>`).join('')}
       <td>${x.bday.length ? '사용 ' + x.bday.join(', ') : '<span class="hint">미사용</span>'}</td>
-      <td>${x.wed.length ? '사용 ' + x.wed.join(', ') : '<span class="hint">미사용</span>'}</td></tr>`).join('') + '</tbody>';
+      <td>${x.wed.length ? '사용 ' + x.wed.join(', ') : '<span class="hint">미사용</span>'}</td></tr>`).join('') +
+    `<tr class="ltot"><td colspan="5">월별 합계</td><td>${d2(sum('granted'))}</td><td>${d2(sum('used'))}</td><td>${d2(sum('left'))}</td>${MONTHS.map((m, i) => `<td>${d2(rows.reduce((t, x) => t + x.months[i], 0))}</td>`).join('')}<td></td><td></td></tr></tbody>`;
   renderLeaveDetail(rows);
 }
 function renderLeaveDetail(rows) {
@@ -834,10 +844,9 @@ $('#lNext').onclick = () => { leaveYear++; loadLeave(); };
 function leaveSection() {
   const rows = leaveRows();
   return { name: leaveYear + '연차', title: `${leaveYear}년 연차 현황 (${rows.length}명)`, sub: '연차 1일 · 반차 0.5일 · 반반차 0.25일',
-    head: ['No','성명','배치/직급','입사일','근속','발생연차','사용연차','잔여연차','연차(회)','반차(회)','반반차(회)','경조반차(생일)','경조반차(결혼)','사용 날짜'],
+    head: ['No','성명','배치/직급','입사일','근속','발생연차','사용연차','잔여연차', ...MONTHS.map(m => m + '월'),'경조반차(생일)','경조반차(결혼)'],
     rows: rows.map((x, i) => [i + 1, x.e.name, x.e.position, x.e.hire_date, tenure(x.e.hire_date), x.granted == null ? '' : d2(x.granted) + (x.manual ? '' : '(자동)'), d2(x.used), x.left == null ? '' : d2(x.left),
-      x.연차 || '', x.반차 || '', x.반반차 || '', x.bday.length ? '사용 ' + x.bday.join(', ') : '미사용', x.wed.length ? '사용 ' + x.wed.join(', ') : '미사용',
-      x.recs.filter(r => LEAVE_DAYS[r.status]).map(r => r.work_date.slice(5).replace('-', '/') + ' ' + r.status).join(', ')]) };
+      ...x.months.map(v => v ? d2(v) : ''), x.bday.length ? '사용 ' + x.bday.join(', ') : '미사용', x.wed.length ? '사용 ' + x.wed.join(', ') : '미사용']) };
 }
 $('#xLeave').onclick = () => { const sc = leaveSection(); exportXlsx(`연차현황_${leaveYear}.xlsx`, [sc]); };
 $('#pLeave').onclick = () => { const sc = leaveSection(); exportPdf(`연차현황_${leaveYear}.pdf`, [sc]); };
