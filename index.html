@@ -93,6 +93,8 @@
   #leaveTable td.grant { color:var(--main); text-decoration:underline dotted; }
   #leaveTable td.neg { color:var(--red); font-weight:700; }
   #leaveTable td.mo { color:#2450b5; min-width:34px; }
+  #lmMonths label { margin:0 0 2px; text-align:center; }
+  #lmMonths input { text-align:center; padding:6px 2px; }
   #leaveTable tr.ltot td { background:#f4f5f7; font-weight:700; position:sticky; bottom:0; }
   .chip { display:inline-block; padding:2px 8px; border-radius:10px; background:#eef1f5; margin:2px; font-size:12px; }
   #toast { position:fixed; left:50%; bottom:24px; transform:translateX(-50%); background:#1f2a3a; color:#fff; padding:10px 18px; border-radius:20px; font-size:14px; opacity:0; transition:.3s; pointer-events:none; z-index:30; }
@@ -194,7 +196,7 @@
           <button class="btn" id="lPrev">◀</button>
           <b id="lYear" style="font-size:16px; min-width:70px; text-align:center"></b>
           <button class="btn" id="lNext">▶</button>
-          <span class="hint">단위: 일 · 연차 1 · 반차 0.5 · 반반차 0.25 · 경조반차는 연차 차감 없음 · 발생연차 칸을 누르면 수정</span>
+          <span class="hint">단위: 일 · 연차 1 · 반차 0.5 · 반반차 0.25 · 경조반차는 연차 차감 없음 · 이름 줄을 누르면 수정 창이 떠요</span>
           <div class="right">
             <button class="btn dl" id="xLeave">⬇ 엑셀</button>
             <button class="btn dl" id="pLeave">⬇ PDF</button>
@@ -239,6 +241,28 @@
     <label>새 비밀번호 (6자 이상)</label><input id="pmNew" type="password" autocomplete="new-password">
     <label>새 비밀번호 확인</label><input id="pmNew2" type="password" autocomplete="new-password">
     <div class="btns"><button class="btn" id="pmClose">닫기</button><button class="btn pri" id="pmSave">변경하기</button></div>
+  </div>
+</div>
+
+<!-- 연차 수정 팝업 -->
+<div class="modal hidden" id="lModal">
+  <div class="box" style="width:560px">
+    <b id="lmTitle"></b>
+    <div class="g3" style="margin-top:6px">
+      <div><label>발생연차 (일)</label><input id="lmGrant" type="number" step="0.25" min="0"></div>
+      <div><label>사용연차 (자동 합계)</label><input id="lmUsed" disabled></div>
+      <div><label>잔여연차 (자동)</label><input id="lmLeft" disabled></div>
+    </div>
+    <label>메모</label><input id="lmNote" placeholder="예: 이월 2일 포함">
+    <div style="margin-top:12px; font-weight:700; font-size:13px">월별 사용 연차 (일)</div>
+    <p class="hint" style="margin:2px 0 6px">칸을 비우면 그 달은 근태 기록(연차·반차·반반차)으로 자동 계산돼요. 회색 숫자가 자동 계산값이에요.</p>
+    <div id="lmMonths" style="display:grid; grid-template-columns:repeat(6,1fr); gap:6px"></div>
+    <div id="lmDates" style="margin-top:10px"></div>
+    <div class="btns">
+      <button class="btn" id="lmAuto">발생연차 자동값으로</button>
+      <button class="btn" id="lmClose">닫기</button>
+      <button class="btn pri" id="lmSave">저장</button>
+    </div>
   </div>
 </div>
 
@@ -807,7 +831,7 @@ function renderLeave() {
     .map(([k, v]) => `<div class="tile"><b>${v}</b><span>${k}</span></div>`).join('');
   $('#leaveTable').innerHTML = `<thead><tr><th>No</th><th>성명</th><th>배치/직급</th><th>입사일</th><th>근속</th><th>발생연차</th><th>사용연차</th><th>잔여연차</th>${MONTHS.map(m => `<th>${m}월</th>`).join('')}<th>경조반차(생일)</th><th>경조반차(결혼)</th></tr></thead><tbody>` +
     rows.map((x, i) => `<tr data-id="${x.e.id}" class="${x.e.id === leaveSel ? 'sel' : ''}"><td>${i+1}</td><td><b>${esc(x.e.name)}</b></td><td>${esc(x.e.position)}</td><td>${x.e.hire_date || ''}</td><td>${tenure(x.e.hire_date)}</td>
-      <td class="grant" data-grant="${x.e.id}" title="눌러서 수정">${x.granted == null ? '입력' : d2(x.granted)}${x.manual ? '' : ' <span class="hint">(자동)</span>'}</td>
+      <td class="grant" title="눌러서 수정">${x.granted == null ? '입력' : d2(x.granted)}${x.manual ? '' : ' <span class="hint">(자동)</span>'}</td>
       <td>${d2(x.used)}</td><td class="${x.left < 0 ? 'neg' : ''}"><b>${x.left == null ? '-' : d2(x.left)}</b></td>
       ${x.months.map(v => `<td class="mo">${v ? d2(v) : ''}</td>`).join('')}
       <td>${x.bday.length ? '사용 ' + x.bday.join(', ') : '<span class="hint">미사용</span>'}</td>
@@ -817,27 +841,43 @@ function renderLeave() {
 }
 function renderLeaveDetail(rows) {
   const x = (rows || leaveRows()).find(r => r.e.id === leaveSel);
-  $('#leaveDetail').innerHTML = !x ? '<p class="hint">이름 줄을 누르면 사용 날짜가 여기에 나와요.</p>' :
+  $('#leaveDetail').innerHTML = !x ? '<p class="hint">이름 줄을 누르면 수정 창이 떠요. 마지막으로 연 사람의 사용 날짜가 여기에 나와요.</p>' :
     `<b>${esc(x.e.name)} · ${leaveYear}년 사용 내역</b> <span class="hint">${x.manual && leaveGrants[x.e.id].note ? '· 메모: ' + esc(leaveGrants[x.e.id].note) : ''}</span><div style="margin-top:6px">` +
     (x.recs.length ? x.recs.map(r => `<span class="chip">${r.work_date.slice(5).replace('-', '/')} ${esc(r.status)}</span>`).join('') : '<span class="hint">사용 내역이 없어요.</span>') + '</div>';
 }
-$('#leaveTable').onclick = async e => {
-  const g = e.target.closest('[data-grant]');
-  if (g) {
-    const id = Number(g.dataset.grant), emp = employees.find(x => x.id === id), cur = leaveGrants[id];
-    const v = prompt(`${emp.name} 님의 ${leaveYear}년 발생연차(일)를 입력하세요.\n(이월 연차가 있으면 더해서 입력)\n비우고 확인하면 자동 계산값으로 돌아가요.`, cur ? cur.granted : (autoGrant(emp.hire_date, leaveYear) ?? ''));
-    if (v === null) return;
-    if (v.trim() === '') { await sb.from('leave_balance').delete().eq('employee_id', id).eq('year', leaveYear); }
-    else {
-      if (isNaN(Number(v))) return toast('숫자로 입력하세요');
-      const note = prompt('메모 (선택, 예: 이월 2일 포함)', cur ? cur.note || '' : '') ?? '';
-      const { error } = await sb.from('leave_balance').upsert({ employee_id: id, year: leaveYear, granted: Number(v), note: note || null, updated_by: userEmail, updated_at: new Date().toISOString() }, { onConflict: 'employee_id,year' });
-      if (error) return toast('저장 실패: ' + error.message);
-    }
-    toast('저장했어요'); return loadLeave();
-  }
-  const tr = e.target.closest('tr[data-id]'); if (!tr) return;
-  leaveSel = Number(tr.dataset.id); renderLeave();
+let lmEmp = null;
+const autoMonth = (id, m) => leaveRecs.filter(r => r.employee_id === id && Number(r.work_date.slice(5, 7)) === m).reduce((t, r) => t + (LEAVE_DAYS[r.status] || 0), 0);
+function lmRecalc() {
+  const used = MONTHS.reduce((t, m) => { const v = $('#lm' + m).value; return t + (v === '' ? autoMonth(lmEmp.id, m) : Number(v) || 0); }, 0);
+  const g = $('#lmGrant').value;
+  $('#lmUsed').value = d2(used); $('#lmLeft').value = g === '' ? '-' : d2(Number(g) - used);
+}
+function openLeave(id) {
+  lmEmp = employees.find(x => x.id === id); leaveSel = id;
+  const fixed = leaveMonthly[id] || {}, cur = leaveGrants[id];
+  $('#lmTitle').textContent = `${lmEmp.name} · ${leaveYear}년 연차 수정`;
+  $('#lmGrant').value = cur ? Number(cur.granted) : (autoGrant(lmEmp.hire_date, leaveYear) ?? '');
+  $('#lmNote').value = cur ? cur.note || '' : '';
+  $('#lmMonths').innerHTML = MONTHS.map(m => `<div><label>${m}월</label><input id="lm${m}" type="number" step="0.25" min="0" value="${m in fixed ? fixed[m] : ''}" placeholder="${d2(autoMonth(id, m))}"></div>`).join('');
+  const recs = leaveRecs.filter(r => r.employee_id === id);
+  $('#lmDates').innerHTML = recs.length ? '<span class="hint">근태 기록:</span> ' + recs.map(r => `<span class="chip">${r.work_date.slice(5).replace('-', '/')} ${esc(r.status)}</span>`).join('') : '';
+  $('#lModal').querySelectorAll('input').forEach(i => i.oninput = lmRecalc);
+  lmRecalc(); renderLeave(); $('#lModal').classList.remove('hidden');
+}
+$('#leaveTable').onclick = e => { const tr = e.target.closest('tr[data-id]'); if (tr) openLeave(Number(tr.dataset.id)); };
+$('#lmClose').onclick = () => $('#lModal').classList.add('hidden');
+$('#lmAuto').onclick = () => { $('#lmGrant').value = autoGrant(lmEmp.hire_date, leaveYear) ?? ''; lmRecalc(); toast('자동 추정값을 넣었어요. 저장을 눌러야 반영돼요'); };
+$('#lmSave').onclick = async () => {
+  const id = lmEmp.id, now = new Date().toISOString(), g = $('#lmGrant').value;
+  if (g !== '' && isNaN(Number(g))) return toast('발생연차는 숫자로 입력하세요');
+  const r1 = g === '' ? await sb.from('leave_balance').delete().eq('employee_id', id).eq('year', leaveYear)
+    : await sb.from('leave_balance').upsert({ employee_id: id, year: leaveYear, granted: Number(g), note: $('#lmNote').value.trim() || null, updated_by: userEmail, updated_at: now }, { onConflict: 'employee_id,year' });
+  if (r1.error) return toast('저장 실패: ' + r1.error.message);
+  const ups = [], dels = [];
+  MONTHS.forEach(m => { const v = $('#lm' + m).value; if (v === '') dels.push(m); else ups.push({ employee_id: id, year: leaveYear, month: m, days: Number(v) || 0, source: '직접수정 ' + userEmail, updated_at: now }); });
+  if (ups.length) { const { error } = await sb.from('leave_monthly').upsert(ups, { onConflict: 'employee_id,year,month' }); if (error) return toast('저장 실패: ' + error.message); }
+  if (dels.length) await sb.from('leave_monthly').delete().eq('employee_id', id).eq('year', leaveYear).in('month', dels);
+  $('#lModal').classList.add('hidden'); toast('저장했어요'); loadLeave();
 };
 $('#lPrev').onclick = () => { leaveYear--; loadLeave(); };
 $('#lNext').onclick = () => { leaveYear++; loadLeave(); };
