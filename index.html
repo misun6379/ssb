@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>FP물류팀 근태관리</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/html2pdf.js@0.10.1/dist/html2pdf.bundle.min.js"></script>
 <style>
   :root { --bg:#eef0f3; --card:#fff; --line:#dfe3e8; --text:#1d2430; --sub:#6b7480; --main:#2f6fed; --red:#c0392b; --blue:#2f6fed; --green:#2e9b5f; --orange:#e08a1e; }
@@ -738,7 +738,7 @@ function exportPdf(filename, sections, landscape = true) {
     .pdf-sec th{background:#1f2a3a;color:#fff;padding:4px 2px;border:1px solid #1f2a3a;word-break:keep-all}
     .pdf-sec td{border:1px solid #ccd;padding:3px 2px;text-align:center;word-break:break-all;white-space:normal}
     .pdf-sec tr.sum td{background:#eef1f5;font-weight:700} .pdf-sec tr{page-break-inside:avoid}</style>` +
-    sections.map(sc => `<div class="pdf-sec"><h2>${esc(sc.title)}</h2><p>FP물류팀 근태관리 · 출력일 ${stamp()}${sc.sub ? ' · ' + esc(sc.sub) : ''}</p>
+    sections.map(sc => sc.html ? `<div class="pdf-sec">${sc.html}</div>` : `<div class="pdf-sec"><h2>${esc(sc.title)}</h2><p>FP물류팀 근태관리 · 출력일 ${stamp()}${sc.sub ? ' · ' + esc(sc.sub) : ''}</p>
       <table><thead><tr>${sc.head.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>
       ${sc.rows.map((r, i) => `<tr class="${sc.sumRow === i ? 'sum' : ''}">${r.map(v => `<td>${esc(v)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`).join('');
   return html2pdf().set({
@@ -899,8 +899,59 @@ function leaveSection() {
     rows: rows.map((x, i) => [i + 1, x.e.name, x.e.position, x.e.hire_date, tenure(x.e.hire_date), x.granted == null ? '' : d2(x.granted) + (x.manual ? '' : '(자동)'), d2(x.used), x.left == null ? '' : d2(x.left),
       ...x.months.map(v => v ? d2(v) : ''), x.bday.length ? '사용 ' + x.bday.join(', ') : '미사용', x.wed.length ? '사용 ' + x.wed.join(', ') : '미사용']) };
 }
-$('#xLeave').onclick = () => { const sc = leaveSection(); exportXlsx(`연차현황_${leaveYear}.xlsx`, [sc]); };
-$('#pLeave').onclick = () => { const sc = leaveSection(); exportPdf(`연차현황_${leaveYear}.pdf`, [sc]); };
+/* 연차현황 양식 (운영직군 양식: 사원정보 / 휴가정보 / 월별 사용 현황) */
+function splitPos(p) {
+  const m = String(p || '').match(/^(.+?)\s*·\s*([^()]+)\((.+)\)$/);
+  return m ? [`${m[1]}(${m[2].trim()})`, m[3]] : [p || '', ''];
+}
+function leaveSheetData() {
+  return leaveRows().map(x => {
+    const [dept, rank] = splitPos(x.e.position);
+    const r2 = n => Math.round(n * 100) / 100;
+    return { name: x.e.name, no: x.e.emp_no || '', dept, rank, hire: x.e.hire_date || '', period: `${leaveYear}-01-01~${leaveYear}-12-31`,
+      granted: x.granted == null ? null : r2(x.granted), used: r2(x.used), left: x.left == null ? null : r2(x.left), months: x.months.map(v => v ? r2(v) : null) };
+  });
+}
+const LV_HEAD = ['사원명','사번','부서','직책','입사일','연차 적용 기간','연간 연차수','사용일수','잔여일수', ...MONTHS.map(m => m + '월')];
+function exportLeaveXlsx() {
+  const rows = leaveSheetData(), title = `${leaveYear} 운영직군`;
+  const B = { style: 'thin', color: { rgb: 'BFC5CE' } }, border = { top: B, bottom: B, left: B, right: B };
+  const hd = { font: { bold: true, color: { rgb: 'FFFFFF' }, sz: 10 }, fill: { fgColor: { rgb: '1F3864' } }, alignment: { horizontal: 'center', vertical: 'center' }, border };
+  const cell = (v, extra = {}) => v === null || v === '' ? { v: '', t: 's', s: { alignment: { horizontal: 'center' }, border, ...extra } }
+    : typeof v === 'number' ? { v, t: 'n', z: 'General', s: { alignment: { horizontal: 'center' }, border, ...extra } }
+    : { v: String(v), t: 's', s: { alignment: { horizontal: 'center' }, border, ...extra } };
+  const aoa = [
+    [{ v: title, t: 's', s: { font: { bold: true, sz: 16, color: { rgb: 'C00000' } } } }],
+    LV_HEAD.map((_, i) => ({ v: i === 0 ? '사원정보' : i === 5 ? `${leaveYear}년도 휴가정보` : i === 9 ? '월별 휴가 사용 현황' : '', t: 's', s: hd })),
+    LV_HEAD.map(h => ({ v: h, t: 's', s: hd })),
+    ...rows.map(r => [cell(r.name), cell(r.no), cell(r.dept), cell(r.rank), cell(r.hire), cell(r.period), cell(r.granted),
+      cell(r.used, { font: { color: { rgb: 'FF0000' } } }),
+      cell(r.left, r.left < 0 ? { font: { bold: true, color: { rgb: 'FF0000' } }, fill: { fgColor: { rgb: 'FFFF00' } } } : { font: { color: { rgb: '0000FF' } } }),
+      ...r.months.map(v => cell(v))])
+  ];
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+  ws['!merges'] = [{ s: { r: 1, c: 0 }, e: { r: 1, c: 4 } }, { s: { r: 1, c: 5 }, e: { r: 1, c: 8 } }, { s: { r: 1, c: 9 }, e: { r: 1, c: 20 } }];
+  ws['!cols'] = [10, 10, 12, 7, 11, 22, 10, 9, 9, ...MONTHS.map(() => 6)].map(w => ({ wch: w }));
+  ws['!rows'] = [{ hpt: 24 }, { hpt: 18 }, { hpt: 18 }];
+  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, `${leaveYear} 연차현황`);
+  XLSX.writeFile(wb, `연차현황_${leaveYear}.xlsx`);
+}
+function exportLeavePdf() {
+  const rows = leaveSheetData(), n = v => v === null || v === '' ? '' : esc(v);
+  const th = 'background:#1f3864;color:#fff;border:1px solid #8a94a6;padding:4px 2px;font-weight:700';
+  const html = `<div style="font-size:18px;font-weight:800;color:#c00000;margin:0 0 6px">${leaveYear} 운영직군</div>
+    <table style="font-size:8.5px"><colgroup>${[52,56,64,34,64,118,44,40,40, ...MONTHS.map(() => 43)].map(w => `<col style="width:${w}px">`).join('')}</colgroup><thead>
+      <tr><th colspan="5" style="${th}">사원정보</th><th colspan="4" style="${th}">${leaveYear}년도 휴가정보</th><th colspan="12" style="${th}">월별 휴가 사용 현황</th></tr>
+      <tr>${LV_HEAD.map(h => `<th style="${th};white-space:nowrap">${h}</th>`).join('')}</tr>
+    </thead><tbody style="white-space:nowrap">${rows.map(r => `<tr><td>${n(r.name)}</td><td>${n(r.no)}</td><td>${n(r.dept)}</td><td>${n(r.rank)}</td><td>${n(r.hire)}</td><td>${n(r.period)}</td><td>${n(r.granted)}</td>
+      <td style="color:#e00000">${n(r.used)}</td>
+      <td style="${r.left < 0 ? 'background:#ffff00;color:#e00000;font-weight:700' : 'color:#0000e0'}">${n(r.left)}</td>
+      ${r.months.map(v => `<td>${n(v)}</td>`).join('')}</tr>`).join('')}</tbody></table>
+    <p style="margin-top:6px">FP물류팀 근태관리 · 출력일 ${stamp()}</p>`;
+  exportPdf(`연차현황_${leaveYear}.pdf`, [{ html }]);
+}
+$('#xLeave').onclick = exportLeaveXlsx;
+$('#pLeave').onclick = exportLeavePdf;
 
 /* ---------- 일별 입력 (하루치 전원) ---------- */
 async function loadDay() {
