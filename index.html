@@ -34,14 +34,13 @@
   .left .scroll { height:calc(100vh - 230px); min-height:300px; }
   .right .scroll { height:calc(100vh - 230px); min-height:300px; }
   table { border-collapse:collapse; width:100%; font-size:13px; }
-  th, td { border-bottom:1px solid #eceef1; padding:7px 8px; white-space:nowrap; }
+  th, td { border-bottom:1px solid #eceef1; padding:7px 8px; white-space:nowrap; text-align:center; }
   th { background:#f4f5f7; color:var(--sub); font-weight:600; position:sticky; top:0; z-index:2; text-align:center; }
   #empTable tbody tr { cursor:pointer; }
   #empTable tbody tr:hover { background:#f3f7ff; }
   #empTable tr.sel { background:#e3edfd; font-weight:700; }
   #empTable tr.off td { color:#aab; }
   #detail td { text-align:center; }
-  #detail td.num { text-align:right; }
   #detail td.b { font-weight:700; }
   #detail tbody tr { cursor:pointer; }
   #detail tbody tr:hover { background:#f3f7ff; }
@@ -60,7 +59,6 @@
   .tile span { font-size:12px; color:var(--sub); }
   #dayTable td { text-align:center; padding:2px 5px; font-size:13px; }
   #dayTable th { padding:5px 5px; }
-  #dayTable td:nth-child(2) { text-align:left; }
   #dayTable input, #dayTable select { padding:2px 5px; font-size:13px; height:26px; border-radius:5px; }
   #dayTable input[type=time] { width:100px; }
   #dayTable input.n { width:56px; }
@@ -87,7 +85,6 @@
   .g3 { display:grid; grid-template-columns:1fr 1fr 1fr; gap:0 8px; }
   .btn.on-tab { background:#1f2a3a; color:#fff; border-color:#1f2a3a; }
   #staffTable td { text-align:center; }
-  #staffTable td.l { text-align:left; }
   #staffTable tbody tr { cursor:pointer; }
   #staffTable tbody tr:hover { background:#f3f7ff; }
   .btn.dl { background:#f2f6ff; border-color:#c9d8f5; color:#2450b5; }
@@ -658,14 +655,14 @@ function renderDetail() {
   const rows = personRows(selId), t = sumRows(rows);
   $('#detail').innerHTML =
     `<thead><tr><th>일자</th><th>요일</th><th>구분</th><th>근무</th><th>근태코드명</th><th>시간코드</th><th>출근</th><th>퇴근</th>${COLS.map(([,h]) => `<th>${h}</th>`).join('')}<th>기타사항</th></tr></thead><tbody>` +
-    `<tr class="sum"><td colspan="8" style="text-align:left">합계 · 출근 ${t.출근일}일 · 조출 ${t.조출일}일</td>${COLS.map(([k]) => `<td class="num">${fmt(t[k], true)}</td>`).join('')}<td></td></tr>` +
+    `<tr class="sum"><td colspan="8">합계 · 출근 ${t.출근일}일 · 조출 ${t.조출일}일</td>${COLS.map(([k]) => `<td class="num">${fmt(t[k], true)}</td>`).join('')}<td></td></tr>` +
     rows.map(x => {
       const cls = x.info.w === 6 ? 'sat' : x.info.w === 0 ? 'sun' : '';
       return `<tr data-date="${x.date}" class="${x.info.w === 0 || x.info.w === 6 ? 'wk' : ''} ${!x.r && x.info.w > 0 && x.info.w < 6 ? 'empty' : ''}">
         <td>${x.date.replace(/-/g,'/')}</td><td class="${cls}">${x.info.yo}</td><td>${x.info.gubun}</td><td>${workLabel(x.info, x.st)}</td>
         <td>${x.st || '미입력'}</td><td>${esc(x.tc)}</td><td>${hhmm(x.r && x.r.clock_in)}</td><td>${hhmm(x.r && x.r.clock_out)}</td>
         ${COLS.map(([k]) => `<td class="num ${k === '계' ? 'b' : ''}">${fmt(x.c[k])}</td>`).join('')}
-        <td style="text-align:left">${esc(x.r && x.r.note)}</td></tr>`;
+        <td>${esc(x.r && x.r.note)}</td></tr>`;
     }).join('') + '</tbody>';
 }
 
